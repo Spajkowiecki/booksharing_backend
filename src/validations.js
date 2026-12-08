@@ -1,4 +1,4 @@
-import { users } from "./users.js";
+import { users } from "./users/users.js";
 
 export function isPasswordFieldEmpty(password) {
   const oryginalPassword = password.trim();
@@ -55,14 +55,6 @@ export function validateUserData(userData) {
     !isPasswordFieldEmpty(tempPassword)
   ) {
     data.error.push("[Password] password not contains the rules!");
-  }
-
-  if (users.find((tempUserName) => userData.username === tempUserName)) {
-    data.error.push("[username]: user with this username already exist!");
-  }
-
-  if (users.find((tempEmail) => userData.email === tempEmail)) {
-    data.error.push("[email]: user with this email already exist!");
   }
 
   if (data.error.length == 0) {

@@ -1,5 +1,7 @@
+import { removeUser_DB } from "./src/users/usersActionsDB.js";
+
 import {
-  addUser,
+  registerUser,
   getUserByUserName,
   getUsers,
   getUserByEmail,
@@ -7,7 +9,8 @@ import {
   updateUser,
   removeUserByID,
   loginUser,
-} from "./src/users.js";
+} from "./src/users/users.js";
+
 import express from "express";
 import cors from "cors";
 
@@ -28,8 +31,8 @@ app.get("/", (req, res) => {
 
 app.post("/api/users/register", async (req, res) => {
   const { username, email, password } = req.body;
-  const newUser = await addUser(username, email, password);
-
+  const newUser = await registerUser(username, email, password);
+  console.log("[REGISTER ENDPOINT]", newUser);
   let status = 201;
 
   if (newUser.error === "DUPLICATE_USER") {
@@ -63,7 +66,7 @@ app.post("/api/users/login", async (req, res) => {
     status = 401;
   }
 
-  if (user.error === "LOGIN_ERROR") {
+  if (user.error === "LOGIN_ERROR" || user.error === "DB_ERROR") {
     status = 500;
   }
 
@@ -84,6 +87,24 @@ app.locals = {
   title: "BookSharing Backend",
   email: "kontakt@patrykkarolczak.pl",
 };
+
+app.delete("/api/users/delete", async (req, res) => {
+  const { username, email } = req.body;
+
+  const result = await removeUser_DB({ username, email });
+
+  let status = 200;
+
+  if (result.error === "USER_NOT_FOUND") {
+    status = 404;
+  }
+
+  if (result.error === "DELETE_ERROR") {
+    status = 500;
+  }
+
+  res.status(status).json(result);
+});
 
 // const user1 = addUser(
 //   "BookLover_23",
