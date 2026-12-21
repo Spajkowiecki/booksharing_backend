@@ -144,8 +144,8 @@ export async function registerUser(username, email, password) {
 
   try {
     const request = await addUser_DB(newUser);
-    console.log("[3] addUser_DB result:", request);
-    console.log("[4] User from addUser_DB:", request.user);
+    // console.log("[3] addUser_DB result:", request);
+    // console.log("[4] User from addUser_DB:", request.user);
 
     if (!request.response) {
       return {

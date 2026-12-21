@@ -1,4 +1,5 @@
 import { removeUser_DB } from "./src/users/usersActionsDB.js";
+import "dotenv/config";
 
 import {
   registerUser,
@@ -13,6 +14,7 @@ import {
 
 import express from "express";
 import cors from "cors";
+import session from "express-session";
 
 const app = express();
 
@@ -25,6 +27,20 @@ app.use(
 );
 const port = 3000;
 
+app.use(
+  session({
+    secret: process.env.SESSION_SECRET,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      secure: false,
+      sameSite: "lax",
+      maxAge: 1000 * 60 * 60 * 24,
+    },
+  }),
+);
+
 app.get("/", (req, res) => {
   console.log("BOOKSHARING BACKEND IS LIVE");
   res.send("BOOKSHARING BACKEND IS LIVE");
@@ -36,7 +52,10 @@ app.post("/api/users/register", async (req, res) => {
   console.log("[REGISTER ENDPOINT]", newUser);
   let status = 201;
 
-  if (newUser.error === "DUPLICATE_USER") {
+  if (
+    newUser.error === "DUPLICATE_USER" ||
+    newUser.error === "USER_ALREADY_EXISTS"
+  ) {
     status = 409;
   }
 
@@ -59,23 +78,35 @@ app.post("/api/users/register", async (req, res) => {
 app.post("/api/users/login", async (req, res) => {
   const { email, password } = req.body;
 
-  const user = await loginUser(email, password);
+  const loginResult = await loginUser(email, password);
 
   let status = 200;
 
-  if (user.error === "INVALID_CREDENTIALS") {
+  if (loginResult.error === "INVALID_CREDENTIALS") {
     status = 401;
   }
 
-  if (user.error === "LOGIN_ERROR" || user.error === "DB_ERROR") {
+  if (loginResult.error === "LOGIN_ERROR" || loginResult.error === "DB_ERROR") {
     status = 500;
   }
 
   if (status === 200) {
     console.log(`Użytkownik ${email}: Zalogowano!`);
+    //Session
+    console.log("A");
+    return req.session.regenerate((err) => {
+      console.log("B");
+      if (err) {
+        return res.status(500).json({ error: "SESSION_ERROR" });
+      }
+
+      console.log("C");
+      req.session.loggedUserId = loginResult.user.id;
+      res.status(status).json(loginResult);
+    });
   }
 
-  res.status(status).json(user);
+  res.status(status).json(loginResult);
 });
 
 app.listen(port, () => {

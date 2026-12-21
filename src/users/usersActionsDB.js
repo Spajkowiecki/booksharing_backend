@@ -40,8 +40,8 @@ export async function addUser_DB(user) {
 VALUES ($1, $2, $3) RETURNING id, username, email;`,
       [user.username, user.email, user.password],
     );
-    console.log("[1] PostgreSQL rows:", request.rows);
-    console.log("[2] PostgreSQL first row:", request.rows[0]);
+    // console.log("[1] PostgreSQL rows:", request.rows);
+    // console.log("[2] PostgreSQL first row:", request.rows[0]);
     return {
       response: true,
       user: request.rows[0],
