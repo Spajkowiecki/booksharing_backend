@@ -1,13 +1,21 @@
 import { users } from "./users/users.js";
 
 export function isPasswordFieldEmpty(password) {
-  const oryginalPassword = password.trim();
-  return oryginalPassword.length === 0 ? true : false;
+  if (typeof text === "string") {
+    const oryginalPassword = password.trim();
+    return oryginalPassword.length === 0 ? true : false;
+  }
+
+  return true;
 }
 
 export function isFieldEmpty(text) {
-  const trimed = text.trim();
-  return trimed.length <= 0 ? true : false;
+  if (typeof text === "string") {
+    const trimed = text.trim();
+    return trimed.length <= 0 ? true : false;
+  }
+
+  return true;
 }
 
 export function validateUserData(userData) {

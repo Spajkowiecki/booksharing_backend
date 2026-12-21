@@ -3,9 +3,8 @@ POST http://localhost:3000/api/users/register
 Content-Type: application/json
 
 {
-  "username": "",
-  "email": "bookexample.com",
-  "password": "BokFlow!"
+  "username": "TestBezMaila",
+  "password": "BookFlow!2026"
 }
 
 ### Logowanie użytkownika
