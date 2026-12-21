@@ -63,7 +63,11 @@ app.post("/api/users/register", async (req, res) => {
     status = 400;
   }
 
-  if (newUser.error === "HASH_ERROR") {
+  if (
+    newUser.error === "HASH_ERROR" ||
+    newUser.error === "DB_ERROR" ||
+    newUser.error === "REGISTER_ERROR"
+  ) {
     status = 500;
   }
 

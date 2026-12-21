@@ -13,7 +13,9 @@ export function isFieldEmpty(text) {
 export function validateUserData(userData) {
   const data = {
     response: false,
-    error: [],
+    user: null,
+    errors: [],
+    error: null,
   };
 
   /* Sprawdzenie czy pola nie są puste */
@@ -31,34 +33,37 @@ export function validateUserData(userData) {
     /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z0-9]).{8,}$/;
 
   if (isFieldEmpty(tempUserName)) {
-    data.error.push("[username]: empty!");
+    data.errors.push("[username]: field is empty");
   }
 
   if (!usernameRegex.test(tempUserName) && !isFieldEmpty(tempUserName)) {
-    data.error.push("[username]: contains unallowed chars");
+    data.errors.push("[username]: contains unallowed chars");
   }
 
   if (isFieldEmpty(tempEmail)) {
-    data.error.push("[email]: empty!");
+    data.errors.push("[email]: empty!");
   }
 
   if (!emailRegex.test(tempEmail) && !isFieldEmpty(tempEmail)) {
-    data.error.push("[email]: incorrect email");
+    data.errors.push("[email] The mail format is incorrect");
   }
 
   if (isPasswordFieldEmpty(tempPassword)) {
-    data.error.push("[Password]: empty!");
+    data.errors.push("[Password]: empty!");
   }
 
   if (
     !passwordRegex.test(tempPassword) &&
     !isPasswordFieldEmpty(tempPassword)
   ) {
-    data.error.push("[Password] password not contains the rules!");
+    data.errors.push("[Password] password not contains the rules!");
   }
 
-  if (data.error.length == 0) {
+  if (data.errors.length === 0) {
     data.response = true;
+  } else {
+    data.response = false;
+    data.error = "VALIDATION_ERROR";
   }
 
   return data;

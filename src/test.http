@@ -3,9 +3,9 @@ POST http://localhost:3000/api/users/register
 Content-Type: application/json
 
 {
-  "username": "BookLover23",
-  "email": "book@example.com",
-  "password": "BookFlow!2026"
+  "username": "",
+  "email": "bookexample.com",
+  "password": "BokFlow!"
 }
 
 ### Logowanie użytkownika
@@ -13,8 +13,8 @@ POST http://localhost:3000/api/users/login
 Content-Type: application/json
 
 {
-  "email": "book@example.com",
-  "password": "BookFlow!2026"
+  "email": "books@example.com",
+  "password": "BooksFlow!2026"
 }
 
 ### Pobranie listy użytkowników
