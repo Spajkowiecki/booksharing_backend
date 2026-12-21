@@ -25,7 +25,7 @@ async function checkIfExist(email) {
         response: false,
         user: null,
         error: "INVALID_CREDENTIALS",
-        errors,
+        errors: ["Invalid email or password"],
       };
     }
 

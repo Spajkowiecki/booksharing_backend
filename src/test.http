@@ -13,7 +13,7 @@ Content-Type: application/json
 
 {
   "email": "books@example.com",
-  "password": "BooksFlow!2026"
+  "password": "BookFlow!2026"
 }
 
 ### Pobranie listy użytkowników
