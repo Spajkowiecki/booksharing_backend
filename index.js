@@ -146,6 +146,28 @@ app.delete("/api/users/delete", requireAuth, async (req, res) => {
   res.status(status).json(result);
 });
 
+app.post("/api/users/logout", requireAuth, async (req, res) => {
+  return req.session.destroy((err) => {
+    if (err) {
+      return res.status(500).json({
+        response: false,
+        user: null,
+        error: "SESSION_ERROR",
+        errors: ["There is problem with session, logout"],
+      });
+    }
+
+    res.clearCookie("connect.sid");
+
+    res.status(200).json({
+      response: true,
+      user: null,
+      error: null,
+      errors: [],
+    });
+  });
+});
+
 //ENDPOINT USERA
 app.get("/api/users/me", requireAuth, async (req, res) => {
   // 1. pobierz ID z sesji
