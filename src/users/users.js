@@ -14,10 +14,11 @@ export const users = [];
 
 // PRACA Z BAZĄ DANYCH SQL
 
+
 async function checkIfExist(email) {
   try {
     const result = await pool.query(
-      "SELECT id,email, username,password_hash FROM users WHERE email = $1",
+      `SELECT id,email, username,password_hash FROM users WHERE email = $1`,
       [email],
     );
     if (!result.rows[0]) {

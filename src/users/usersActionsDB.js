@@ -1,5 +1,31 @@
 import { pool } from "../database/database.js";
 
+export async function checkIfExistByID_DB(id) {
+  try {
+    const result = await pool.query(
+      `SELECT id,email, username FROM users WHERE id = $1`,
+      [id],
+    );
+    if (!result.rows[0]) {
+      return {
+        response: false,
+        user: null,
+        error: "USER_NOT_FOUND",
+        errors: ["User not exist"],
+      };
+    }
+
+    return { response: true, user: result.rows[0], error: null, errors: [] };
+  } catch (error) {
+    return {
+      response: false,
+      user: null,
+      error: "DB_ERROR",
+      errors: [`postgreSQL connection: ${error.message}`],
+    };
+  }
+}
+
 export async function checkForUser_DB(user) {
   try {
     const request = await pool.query(

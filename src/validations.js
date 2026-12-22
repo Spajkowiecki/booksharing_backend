@@ -1,7 +1,7 @@
 import { users } from "./users/users.js";
 
 export function isPasswordFieldEmpty(password) {
-  if (typeof text === "string") {
+  if (typeof password === "string") {
     const oryginalPassword = password.trim();
     return oryginalPassword.length === 0 ? true : false;
   }

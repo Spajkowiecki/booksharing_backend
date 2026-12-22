@@ -1,30 +1,171 @@
-### Rejestracja użytkownika
-POST http://localhost:3000/api/users/register
+# BookFlow, testy API w REST Client (VS Code)
+#
+# Adres backendu jest w zmiennej baseUrl. Przy zmianie portu poprawiasz go
+# w jednym miejscu, a w żądaniach wpisujesz {{baseUrl}}.
+#
+# REST Client zapamiętuje cookie między żądaniami, tak jak przeglądarka.
+# Po zalogowaniu kolejne żądania idą więc już z sesją. Żeby wrócić do stanu
+# "niezalogowany", wyloguj się albo zrestartuj backend. Sesje są na razie
+# trzymane w pamięci serwera, więc restart je kasuje.
+
+@baseUrl = http://localhost:3000
+
+
+############################################################
+# CZĘŚĆ 1. ZAPYTANIA PODSTAWOWE (poprawne dane)
+############################################################
+
+### Rejestracja nowego użytkownika
+# Oczekiwany wynik: 201 Created, w odpowiedzi id, username i email.
+# Przy drugim uruchomieniu dostaniesz 409, bo taki użytkownik już jest.
+# Żeby znowu zobaczyć 201, zmień username i email.
+POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
 {
-  "username": "TestBezMaila",
-  "password": "BookFlow!2026"
+  "username": "IdontLoweBooks12",
+  "email": "bookhater12@example.com"
+
 }
 
-### Logowanie użytkownika
-POST http://localhost:3000/api/users/login
+### Logowanie
+# Oczekiwany wynik: 200 OK.
+# W nagłówkach odpowiedzi szukaj Set-Cookie z connect.sid. Jeśli jest,
+# serwer utworzył sesję.
+POST {{baseUrl}}/api/users/login
 Content-Type: application/json
 
 {
-  "email": "books@example.com",
+  "email": "book@example.com",
   "password": "BookFlow!2026"
 }
 
-### Pobranie listy użytkowników
-GET http://localhost:3000/api/users
+### Kim jestem (wymaga zalogowania)
+# Uruchom po logowaniu.
+# Oczekiwany wynik: 200 OK, w user są id, username i email.
+# Pola password_hash nie może tu być.
+GET {{baseUrl}}/api/users/me
 
+### Wylogowanie
+# Tego endpointu jeszcze nie ma, dopisujemy go dzisiaj.
+# Oczekiwany wynik: 200 OK. Po nim /me ma zwracać 401.
+POST {{baseUrl}}/api/users/logout
 
 ### Usuwanie użytkownika
-DELETE http://localhost:3000/api/users/delete
+# Oczekiwany wynik: 200 OK, w odpowiedzi usunięty użytkownik.
+# Na razie endpoint nie sprawdza, kto go wywołuje, więc każdy może usunąć
+# każde konto. Zmieni się to po dodaniu requireAuth.
+DELETE {{baseUrl}}/api/users/delete
 Content-Type: application/json
 
 {
   "username": "BookLover23",
   "email": "book@example.com"
+}
+
+
+############################################################
+# CZĘŚĆ 2. TESTY BŁĘDÓW I PRZYPADKÓW BRZEGOWYCH
+#
+# Każde żądanie z tej części ma się NIE udać.
+# W komentarzu masz status i kod error, które powinny wrócić.
+# Jeśli wraca 201 albo 200, coś jest nie tak.
+############################################################
+
+### [TEST] Rejestracja: ten sam użytkownik drugi raz
+# Najpierw uruchom zwykłą rejestrację z części 1.
+# Oczekiwany wynik: 409 Conflict, error: USER_ALREADY_EXISTS
+POST {{baseUrl}}/api/users/register
+Content-Type: application/json
+
+{
+  "username": "BookLover23",
+  "email": "book@example.com",
+  "password": "BookFlow!2026"
+}
+
+### [TEST] Rejestracja: zły format e-maila
+# Oczekiwany wynik: 400 Bad Request, error: VALIDATION_ERROR,
+# w errors jeden komunikat o e-mailu.
+POST {{baseUrl}}/api/users/register
+Content-Type: application/json
+
+{
+  "username": "ZlyMail",
+  "email": "to-nie-jest-email",
+  "password": "BookFlow!2026"
+}
+
+### [TEST] Rejestracja: kilka błędów naraz
+# Pusty username, zły e-mail i za słabe hasło.
+# Oczekiwany wynik: 400, error: VALIDATION_ERROR, w errors trzy komunikaty.
+# Sprawdza, czy walidacja zbiera wszystkie błędy, a nie kończy na pierwszym.
+POST {{baseUrl}}/api/users/register
+Content-Type: application/json
+
+{
+  "username": "",
+  "email": "zly-mail",
+  "password": "abc"
+}
+
+### [TEST] Rejestracja: brak pola email w JSON-ie
+# Pola w ogóle nie ma, to coś innego niż pusty napis "".
+# W kodzie userData.email ma wtedy wartość undefined.
+# Oczekiwany wynik: 400, error: VALIDATION_ERROR. Przed poprawką serwer zwracał tu 500.
+POST {{baseUrl}}/api/users/register
+Content-Type: application/json
+
+{
+  "username": "BezMaila",
+  "password": "BookFlow!2026"
+}
+
+### [TEST] Rejestracja: brak pola password w JSON-ie
+# Oczekiwany wynik: 400, error: VALIDATION_ERROR, komunikat o pustym haśle.
+POST {{baseUrl}}/api/users/register
+Content-Type: application/json
+
+{
+  "username": "BezHasla",
+  "email": "bezhasla@example.com"
+}
+
+### [TEST] Logowanie: złe hasło
+# Oczekiwany wynik: 401 Unauthorized, error: INVALID_CREDENTIALS,
+# komunikat "Invalid email or password".
+# W nagłówkach nie może być Set-Cookie, bo sesja nie powinna powstać.
+POST {{baseUrl}}/api/users/login
+Content-Type: application/json
+
+{
+  "email": "book@example.com",
+  "password": "ZleHaslo!123"
+}
+
+### [TEST] Logowanie: e-mail, którego nie ma w bazie
+# Oczekiwany wynik: 401, error: INVALID_CREDENTIALS i ten sam komunikat
+# co przy złym haśle. Dzięki temu z odpowiedzi nie da się wyczytać,
+# czy dane konto istnieje.
+POST {{baseUrl}}/api/users/login
+Content-Type: application/json
+
+{
+  "email": "nikt@example.com",
+  "password": "BookFlow!2026"
+}
+
+### [TEST] /me bez zalogowania
+# Uruchom po restarcie backendu albo po wylogowaniu.
+# Oczekiwany wynik: 401, error: NOT_AUTHENTICATED
+GET {{baseUrl}}/api/users/me
+
+### [TEST] Usuwanie użytkownika, którego nie ma
+# Oczekiwany wynik: 404 Not Found, error: USER_NOT_FOUND
+DELETE {{baseUrl}}/api/users/delete
+Content-Type: application/json
+
+{
+  "username": "NieMaMnie",
+  "email": "niemamnie@example.com"
 }

@@ -1,4 +1,7 @@
-import { removeUser_DB } from "./src/users/usersActionsDB.js";
+import {
+  removeUser_DB,
+  checkIfExistByID_DB,
+} from "./src/users/usersActionsDB.js";
 import "dotenv/config";
 
 import {
@@ -15,6 +18,7 @@ import {
 import express from "express";
 import cors from "cors";
 import session from "express-session";
+import { requireAuth } from "./src/middleware/requireAuth.js";
 
 const app = express();
 
@@ -124,7 +128,7 @@ app.locals = {
   email: "kontakt@patrykkarolczak.pl",
 };
 
-app.delete("/api/users/delete", async (req, res) => {
+app.delete("/api/users/delete", requireAuth, async (req, res) => {
   const { username, email } = req.body;
 
   const result = await removeUser_DB({ username, email });
@@ -140,6 +144,46 @@ app.delete("/api/users/delete", async (req, res) => {
   }
 
   res.status(status).json(result);
+});
+
+//ENDPOINT USERA
+app.get("/api/users/me", requireAuth, async (req, res) => {
+  // 1. pobierz ID z sesji
+  const userSessionID = req.session.loggedUserId;
+
+  // 2. brak ID w sesji → 401
+
+  // 3. pobierz użytkownika z bazy po ID
+  const result = await checkIfExistByID_DB(userSessionID);
+
+  // 4. błąd bazy → 500
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  // 5. użytkownika nie ma w bazie → zniszcz sesję, 401
+  if (result.error === "USER_NOT_FOUND") {
+    return req.session.destroy((err) => {
+      if (err) {
+        return res.status(500).json({
+          response: false,
+          user: null,
+          error: "SESSION_ERROR",
+          errors: ["There is problem with destroying the session"],
+        });
+      }
+
+      res.status(401).json({
+        response: false,
+        user: null,
+        error: "NOT_AUTHENTICATED",
+        errors: ["Session is no longer valid, please log in again"],
+      });
+    });
+  }
+
+  // 6. użytkownik znaleziony → 200
+  res.status(200).json(result);
 });
 
 // const user1 = addUser(
