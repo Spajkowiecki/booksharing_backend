@@ -12,7 +12,7 @@ const bookColumns = `
 // POBIERANIE
 // ==========================================
 
-//KATALOG - dostepne ksiazki alfabetycznie + opcjonalnie search
+//KATALOG - dostepne ksiazki alfabetycznie + opcjonalnie search (tytul / autor / isbn)
 export async function getAvailableBooks_DB(search) {
   try {
     let query = `
@@ -23,9 +23,13 @@ export async function getAvailableBooks_DB(search) {
     `;
     let values = [];
 
+    //szukam po tytule, autorze ALBO isbn (w isbn bez myslnikow i spacji)
     if (search) {
-      query = query + ` AND (books.title ILIKE $1 OR books.author ILIKE $1)`;
+      query =
+        query +
+        ` AND (books.title ILIKE $1 OR books.author ILIKE $1 OR books.isbn ILIKE $2)`;
       values.push(`%${search}%`);
+      values.push(`%${search.replace(/[\s-]/g, "")}%`);
     }
 
     //alfabetycznie po tytule
@@ -91,6 +95,41 @@ export async function getBookById_DB(id) {
     return {
       response: false,
       book: null,
+      error: "DB_ERROR",
+      errors: [`Database query failed: ${error.message}`],
+    };
+  }
+}
+
+//ILE egzemplarzy kazdego ISBN jest dostepnych w BookFlow
+//potrzebne do plakietki "Dostepna w BookFlow" przy wynikach z google
+//zwraca np. counts = { "9788363625214": 2, "9788372434876": 1 }
+export async function countAvailableByIsbn_DB(isbns) {
+  //pusta lista = nie ma o co pytac bazy
+  if (isbns.length === 0) {
+    return { response: true, counts: {}, error: null, errors: [] };
+  }
+
+  try {
+    //ANY($1) = "isbn jest na tej liscie", $1 to cala tablica
+    const result = await pool.query(
+      `SELECT isbn, COUNT(*)::int AS count
+       FROM books
+       WHERE status = 'available' AND isbn = ANY($1)
+       GROUP BY isbn`,
+      [isbns],
+    );
+
+    const counts = {};
+    for (let i = 0; i < result.rows.length; i++) {
+      counts[result.rows[i].isbn] = result.rows[i].count;
+    }
+
+    return { response: true, counts: counts, error: null, errors: [] };
+  } catch (error) {
+    return {
+      response: false,
+      counts: {},
       error: "DB_ERROR",
       errors: [`Database query failed: ${error.message}`],
     };

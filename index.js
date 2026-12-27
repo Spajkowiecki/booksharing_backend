@@ -22,13 +22,17 @@ import {
   addBook_DB,
   updateBook_DB,
   removeBook_DB,
+  countAvailableByIsbn_DB,
 } from "./src/books/booksActionsDB.js";
 import {
   validateBookData,
   cleanIsbn,
   isValidIsbn,
 } from "./src/books/booksValidation.js";
-import { getGoogleBookByIsbn } from "./src/books/googleBooks.js";
+import {
+  getGoogleBookByIsbn,
+  searchGoogleBooks,
+} from "./src/books/googleBooks.js";
 
 import express from "express";
 import cors from "cors";
@@ -233,7 +237,7 @@ app.delete("/api/users/delete", requireAuth, async (req, res) => {
 // ==========================================
 // KSIĄŻKI (BOOKS)
 // ==========================================
-// UWAGA na kolejnosc: /lookup i /my MUSZA byc nad /:id,
+// UWAGA na kolejnosc: /lookup, /google i /my MUSZA byc nad /:id,
 // bo express sprawdza po kolei i "my" wzialby jako id
 
 //KATALOG - dostępne książki alfabetycznie, public, np. /api/books?search=prus
@@ -272,6 +276,49 @@ app.get("/api/books/lookup", requireAuth, async (req, res) => {
   if (result.error === "GOOGLE_API_ERROR") {
     // 502 = google nie dziala, a nie my
     return res.status(502).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+//CAŁY KSIĘGOZBIÓR - szukanie w google, public (bez logowania)
+//np. /api/books/google?q=prus&field=author&page=0
+//bez q = ksiazki "na czasie" (najnowsze polskie powiesci)
+//kazda ksiazka dostaje availableCount = ile egzemplarzy jest dostepnych u nas
+app.get("/api/books/google", async (req, res) => {
+  const text = (req.query.q || "").trim();
+  const field = req.query.field || "all";
+
+  //strona od 0, jak ktos wpisze glupoty to biore 0
+  let page = Number(req.query.page);
+  if (Number.isNaN(page) || page < 0) {
+    page = 0;
+  }
+
+  //20 na strone -> strona 2 zaczyna sie od 40. wyniku
+  const result = await searchGoogleBooks(text, field, page * 20);
+
+  if (result.error === "GOOGLE_API_ERROR") {
+    return res.status(502).json(result);
+  }
+
+  //zbieram ISBN-y z wynikow i JEDNYM zapytaniem pytam baze ile ich mamy
+  const isbns = [];
+  for (let i = 0; i < result.books.length; i++) {
+    if (result.books[i].isbn) {
+      isbns.push(result.books[i].isbn);
+    }
+  }
+
+  const countResult = await countAvailableByIsbn_DB(isbns);
+
+  if (countResult.error === "DB_ERROR") {
+    return res.status(500).json(countResult);
+  }
+
+  for (let i = 0; i < result.books.length; i++) {
+    const isbn = result.books[i].isbn;
+    result.books[i].availableCount = countResult.counts[isbn] || 0;
   }
 
   res.status(200).json(result);
