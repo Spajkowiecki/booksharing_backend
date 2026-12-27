@@ -1,130 +1,109 @@
-// ==========================================
-// GOOGLE BOOKS API
-// ==========================================
-// klucz jest w .env (GOOGLE_BOOKS_API_KEY), frontend go nigdy nie widzi
+const GOOGLE_URL = "https://www.googleapis.com/books/v1/volumes";
 
-const GOOGLE_BOOKS_URL = "https://www.googleapis.com/books/v1/volumes";
+//wyciaga numer ISBN danego typu (ISBN_13 albo ISBN_10) z danych google
+function getIdentifier(volumeInfo, type) {
+  const identifiers = volumeInfo.industryIdentifiers || [];
 
-//Google zwraca bardzo duzy obiekt, wyciagamy z niego tylko to co nam potrzebne
-function simplifyVolume(volume) {
-  const info = volume.volumeInfo || {};
+  for (let i = 0; i < identifiers.length; i++) {
+    if (identifiers[i].type === type) {
+      return identifiers[i].identifier;
+    }
+  }
+  return null;
+}
 
-  //autorzy - moze ich byc kilku albo wcale
-  let author = "Autor nieznany";
+//SPRAWDZA czy ksiazka z google NAPRAWDE ma ten ISBN
+//bo google przy nieznanym numerze potrafi zwrocic cos "podobnego" (np. ...002 zamiast ...000)
+function hasThisIsbn(volume, isbn) {
+  const identifiers = volume.volumeInfo.industryIdentifiers || [];
+
+  for (let i = 0; i < identifiers.length; i++) {
+    const googleIsbn = identifiers[i].identifier
+      .replace(/-/g, "")
+      .toUpperCase();
+    if (googleIsbn === isbn) {
+      return true;
+    }
+  }
+  return false;
+}
+
+//z wielkiego obiektu google robie maly, tylko to co mi potrzebne
+function simplifyVolume(volume, isbn) {
+  const info = volume.volumeInfo;
+
+  let author = "Nieznany autor";
   if (info.authors && info.authors.length > 0) {
     author = info.authors.join(", ");
   }
 
-  //okladka - Google czesto daje link http, zmieniamy na https
   let coverUrl = null;
   if (info.imageLinks && info.imageLinks.thumbnail) {
+    //google daje http, zmieniam na https zeby przegladarka nie marudzila
     coverUrl = info.imageLinks.thumbnail.replace("http://", "https://");
   }
 
-  //ISBN - najpierw szukamy 13-cyfrowego, potem 10-cyfrowego
-  let isbn = null;
-  if (info.industryIdentifiers) {
-    const isbn13 = info.industryIdentifiers.find(
-      (item) => item.type === "ISBN_13",
-    );
-    const isbn10 = info.industryIdentifiers.find(
-      (item) => item.type === "ISBN_10",
-    );
-
-    if (isbn13) {
-      isbn = isbn13.identifier;
-    } else if (isbn10) {
-      isbn = isbn10.identifier;
-    }
-  }
-
-  let title = "Bez tytułu";
-  if (info.title) {
-    title = info.title;
-  }
+  //najpierw ISBN-13, jak nie ma to ISBN-10, jak nie ma to ten wpisany
+  const foundIsbn =
+    getIdentifier(info, "ISBN_13") || getIdentifier(info, "ISBN_10") || isbn;
 
   return {
     googleBooksId: volume.id,
-    //przycinamy, zeby zmiescilo sie w kolumnach w bazie
-    title: title.slice(0, 200),
-    author: author.slice(0, 150),
+    title: info.title || "Bez tytułu",
+    author: author,
     coverUrl: coverUrl,
-    isbn: isbn,
+    isbn: foundIsbn,
     publishedDate: info.publishedDate || null,
   };
 }
 
-//wyszukiwanie ksiazek (podpowiedzi w formularzu)
-export async function searchGoogleBooks(query) {
+//isbn przychodzi juz WYCZYSZCZONY (cleanIsbn w index.js)
+export async function getGoogleBookByIsbn(isbn) {
+  const data = {
+    response: false,
+    book: null,
+    error: null,
+    errors: [],
+  };
+
+  const apiKey = process.env.GOOGLE_BOOKS_API_KEY;
+  const url = `${GOOGLE_URL}?q=isbn:${isbn}&key=${apiKey}`;
+
   try {
-    const url =
-      `${GOOGLE_BOOKS_URL}?q=${encodeURIComponent(query)}` +
-      `&printType=books&maxResults=10` +
-      `&key=${process.env.GOOGLE_BOOKS_API_KEY}`;
+    const googleResponse = await fetch(url);
 
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      return {
-        response: false,
-        books: [],
-        error: "GOOGLE_API_ERROR",
-        errors: [`Google Books API zwróciło status ${response.status}`],
-      };
+    if (!googleResponse.ok) {
+      console.log("GOOGLE status:", googleResponse.status);
+      data.error = "GOOGLE_API_ERROR";
+      data.errors.push("Nie udało się połączyć z Google Books");
+      return data;
     }
 
-    const data = await response.json();
+    const googleData = await googleResponse.json();
+    const items = googleData.items || [];
 
-    //jak nic nie znalazlo to Google w ogole nie zwraca pola items
-    if (!data.items) {
-      return { response: true, books: [], error: null, errors: [] };
+    //szukam w wynikach TEJ ksiazki ktora ma dokladnie nasz ISBN
+    let foundVolume = null;
+    for (let i = 0; i < items.length; i++) {
+      if (hasThisIsbn(items[i], isbn)) {
+        foundVolume = items[i];
+        break;
+      }
     }
 
-    const books = data.items.map((item) => simplifyVolume(item));
-
-    return { response: true, books: books, error: null, errors: [] };
-  } catch (error) {
-    return {
-      response: false,
-      books: [],
-      error: "GOOGLE_API_ERROR",
-      errors: [`Problem z połączeniem z Google Books: ${error.message}`],
-    };
-  }
-}
-
-//jedna ksiazka po id z Google - sprawdzamy czy naprawde istnieje
-export async function getGoogleBookById(googleBooksId) {
-  try {
-    const url =
-      `${GOOGLE_BOOKS_URL}/${encodeURIComponent(googleBooksId)}` +
-      `?key=${process.env.GOOGLE_BOOKS_API_KEY}`;
-
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      return {
-        response: false,
-        book: null,
-        error: "GOOGLE_BOOK_NOT_FOUND",
-        errors: ["Nie znaleziono tej książki w Google Books"],
-      };
+    if (foundVolume === null) {
+      data.error = "GOOGLE_BOOK_NOT_FOUND";
+      data.errors.push("Nie znaleziono książki o tym numerze ISBN");
+      return data;
     }
 
-    const data = await response.json();
-
-    return {
-      response: true,
-      book: simplifyVolume(data),
-      error: null,
-      errors: [],
-    };
-  } catch (error) {
-    return {
-      response: false,
-      book: null,
-      error: "GOOGLE_API_ERROR",
-      errors: [`Problem z połączeniem z Google Books: ${error.message}`],
-    };
+    data.response = true;
+    data.book = simplifyVolume(foundVolume, isbn);
+    return data;
+  } catch (err) {
+    console.log("GOOGLE fetch error:", err.message);
+    data.error = "GOOGLE_API_ERROR";
+    data.errors.push("Nie udało się połączyć z Google Books");
+    return data;
   }
 }

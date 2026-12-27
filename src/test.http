@@ -2,32 +2,35 @@
 # BookFlow - moje testy API (REST Client w VS Code)
 # =========================================================
 #
-# ogólnie jak to działa: REST Client zapamiętuje cookie tak jak przeglądarka,
-# więc po zalogowaniu kolejne żądania lecą już z sesją, a jak chce być znowu
-# niezalogowany to albo się wylogowuje, albo restartuje backend (rs w terminalu),
-# bo na ten moment sesje są trzymane w pamięci serwera i restart je kasuje
+# ogólnie jak to działa: REST Client trzyma cookie tak jak przeglądarka,
+# więc po zalogowaniu kolejne requesty lecą już z sesją, a jak chce być
+# znowu niezalogowany to logout albo RESTART backendu (rs w terminalu),
+# bo na ten moment sesje są w pamięci serwera i restart je kasuje
 #
-# jak się zaloguje innym kontem to REST Client nadpisuje cookie, czyli od tej
-# chwili wszystko idzie jako ten drugi użytkownik
+# jak się zaloguje innym kontem to cookie się nadpisuje, czyli od tej
+# chwili wszystko idzie jako ten drugi user
 #
 # id książek sprawdzam w pgAdminie: SELECT id, title, owner_id FROM books;
 
 @baseUrl = http://localhost:3000
 
-# id mojej książki (konto główne) - zmieniam na takie, które jest w bazie
-@myBookId = 1
+# ISBN książki do testów - biorę z tyłu okładki jakiejś mojej książki
+@isbn = 123
 
-# id książki do usunięcia - najlepiej tej dodanej w teście "Dodanie książki"
-@bookToDeleteId = 5
+# id MOJEJ książki (konto główne) - podmieniam na takie co jest w bazie
+@myBookId = 7
+
+# id książki do usunięcia - np. tej dodanej w "Dodanie książki po ISBN"
+@bookToDeleteId = 6
 
 
 # =========================================================
-# 1. UŻYTKOWNIK - KONTO GŁÓWNE
+# 1. USER - KONTO GŁÓWNE
 # =========================================================
 
 ### Rejestracja konta głównego
-# za pierwszym razem 201, przy każdym kolejnym 409, bo konto już jest,
-# więc jak chce znowu zobaczyć 201 to zmieniam username i email
+# za pierwszym razem 201, potem 409 bo konto już jest,
+# jak chce znowu 201 to zmieniam username i email
 POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
@@ -38,8 +41,7 @@ Content-Type: application/json
 }
 
 ### Logowanie kontem głównym
-# 200, a w nagłówkach odpowiedzi ma być Set-Cookie z connect.sid,
-# jak jest to znaczy, że sesja powstała
+# 200, w headerach ma być Set-Cookie z connect.sid = sesja powstała
 POST {{baseUrl}}/api/users/login
 Content-Type: application/json
 
@@ -49,18 +51,18 @@ Content-Type: application/json
 }
 
 ### Kim jestem
-# po zalogowaniu 200 i dane usera (id, username, email), bez password_hash,
-# a bez logowania 401 NOT_AUTHENTICATED
+# zalogowany: 200 + dane usera (id, username, email), BEZ password_hash
+# niezalogowany: 401 NOT_AUTHENTICATED
 GET {{baseUrl}}/api/users/me
 
 ### Wylogowanie
-# 200, w nagłówkach Set-Cookie z datą z 1970, czyli przeglądarka kasuje cookie,
-# po tym /me ma już zwracać 401
+# 200, Set-Cookie z datą z 1970 czyli cookie do kosza,
+# po tym /me ma już dawać 401
 POST {{baseUrl}}/api/users/logout
 
 
 # =========================================================
-# 2. UŻYTKOWNIK - BŁĘDY (wszystko tutaj ma się NIE udać)
+# 2. USER - BŁĘDY (wszystko tu ma się NIE udać)
 # =========================================================
 
 ### [BŁĄD] Rejestracja tego samego usera drugi raz
@@ -86,8 +88,8 @@ Content-Type: application/json
 }
 
 ### [BŁĄD] Rejestracja z kilkoma błędami naraz
-# 400 VALIDATION_ERROR i trzy komunikaty, sprawdzam czy walidacja zbiera
-# wszystkie błędy, a nie kończy na pierwszym
+# 400 VALIDATION_ERROR i TRZY komunikaty - walidacja zbiera wszystko,
+# a nie kończy na pierwszym błędzie
 POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
@@ -98,8 +100,8 @@ Content-Type: application/json
 }
 
 ### [BŁĄD] Rejestracja bez pola email
-# pola w ogóle nie ma, to nie to samo co pusty napis "",
-# 400 VALIDATION_ERROR, kiedyś tu był 500 bo .trim() się wysypywał na undefined
+# pola w ogóle nie ma (to nie to samo co ""), 400 VALIDATION_ERROR
+# kiedyś tu był 500 bo .trim() wywalał się na undefined
 POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
@@ -119,8 +121,8 @@ Content-Type: application/json
 }
 
 ### [BŁĄD] Logowanie ze złym hasłem
-# 401 INVALID_CREDENTIALS, "Invalid email or password",
-# i NIE może być Set-Cookie, bo sesja nie powinna powstać
+# 401 INVALID_CREDENTIALS + "Invalid email or password",
+# i NIE może być Set-Cookie, sesja nie powstaje
 POST {{baseUrl}}/api/users/login
 Content-Type: application/json
 
@@ -129,9 +131,9 @@ Content-Type: application/json
   "password": "ZleHaslo!123"
 }
 
-### [BŁĄD] Logowanie na maila, którego nie ma w bazie
-# 401 INVALID_CREDENTIALS i ten sam komunikat co przy złym haśle,
-# specjalnie tak, żeby nikt nie sprawdził tym sposobem czy dany mail ma konto
+### [BŁĄD] Logowanie na maila którego nie ma
+# 401 INVALID_CREDENTIALS i TEN SAM komunikat co przy złym haśle,
+# żeby nikt nie sprawdził tak czy dany mail ma konto
 POST {{baseUrl}}/api/users/login
 Content-Type: application/json
 
@@ -143,28 +145,37 @@ Content-Type: application/json
 
 # =========================================================
 # 3. KSIĄŻKI - BEZ LOGOWANIA
-# (najpierw restart backendu albo wylogowanie)
+# (najpierw restart backendu albo logout)
 # =========================================================
 
 ### Katalog
-# 200, lista dostępnych książek razem z owner_username
+# 200, lista dostępnych książek ALFABETYCZNIE po tytule, z owner_username
 GET {{baseUrl}}/api/books
 
 ### Katalog z wyszukiwaniem
-# 200, tylko książki z "prus" w tytule albo autorze, wielkość liter nie ma znaczenia
+# 200, tylko książki z "prus" w tytule albo autorze (wielkość liter bez znaczenia)
+# UWAGA: to szuka w NASZEJ bazie, nie w google
 GET {{baseUrl}}/api/books?search=prus
 
 ### Jedna książka
-# 200 i dane książki
+# 200 + dane książki
 GET {{baseUrl}}/api/books/{{myBookId}}
 
-### [BŁĄD] Książka, której nie ma
+### [BŁĄD] Książka której nie ma
 # 404 BOOK_NOT_FOUND
 GET {{baseUrl}}/api/books/99999
+
+### [BŁĄD] Zły id w adresie (tekst zamiast liczby)
+# 400 VALIDATION_ERROR "Nieprawidłowe id książki"
+GET {{baseUrl}}/api/books/abc
 
 ### [BŁĄD] Moje książki bez logowania
 # 401 NOT_AUTHENTICATED, bo /my jest za requireAuth
 GET {{baseUrl}}/api/books/my
+
+### [BŁĄD] Podgląd ISBN bez logowania
+# 401 NOT_AUTHENTICATED
+GET {{baseUrl}}/api/books/lookup?isbn={{isbn}}
 
 ### [BŁĄD] Dodanie książki bez logowania
 # 401 NOT_AUTHENTICATED
@@ -172,8 +183,7 @@ POST {{baseUrl}}/api/books
 Content-Type: application/json
 
 {
-  "title": "Bez logowania",
-  "author": "Nikt",
+  "isbn": "{{isbn}}",
   "offerType": "free"
 }
 
@@ -183,65 +193,128 @@ Content-Type: application/json
 # (najpierw "Logowanie kontem głównym" z części 1)
 # =========================================================
 
-### Szukanie w Google Books
-# 200 i lista max 10 książek z googleBooksId, tytułem, autorem i okładką,
-# z wyników kopiuje googleBooksId do dodania książki niżej
-GET {{baseUrl}}/api/books/lookup?q=lalka prus
+### Podgląd książki po ISBN (google)
+# 200 + title, author, coverUrl, isbn prosto z Google Books,
+# tak frontend pokaże okładkę zanim user kliknie "Dodaj"
+GET {{baseUrl}}/api/books/lookup?isbn={{isbn}}
 
-### [BŁĄD] Szukanie z za krótkim tekstem
-# 400 VALIDATION_ERROR, trzeba wpisać min. 2 znaki
-GET {{baseUrl}}/api/books/lookup?q=a
-
-### Dodanie książki z Google Books
-# 201, tytuł/autor/okładka/isbn same się uzupełniają z Google,
-# googleBooksId wklejam z wyników wyszukiwania wyżej
+### Dodanie książki po ISBN
+# 201, title/author/cover/isbn same się biorą z google,
+# id z odpowiedzi wpisuję wyżej do @myBookId albo @bookToDeleteId
 POST {{baseUrl}}/api/books
 Content-Type: application/json
 
 {
-  "googleBooksId": "7eIQAgAAQBAJ",
+  "isbn": "{{isbn}}",
   "description": "Stan dobry, lekko pozaginane rogi.",
+  "review": "Czyta się szybko, zawiera wszelkie porady dot. korzystania z Internetu z czasów 2009 roku.",
+  "rating": 5,
   "offerType": "sell",
   "price": 20
 }
 
-### [BŁĄD] Dodanie książki z wymyślonym googleBooksId
-# 400 GOOGLE_BOOK_NOT_FOUND, czyli nie da się dodać książki, której nie ma
+### Dodanie książki po ISBN z myślnikami
+# 201 - myślniki i spacje backend sam usuwa (cleanIsbn), więc user
+# może wpisać numer tak jak jest wydrukowany na okładce
 POST {{baseUrl}}/api/books
 Content-Type: application/json
 
 {
-  "googleBooksId": "SzaryPortfelKomnataBiedy",
-  "offerType": "free"
+  "isbn": "978-83-7327-189-0",
+  "offerType": "lend"
 }
 
-### [BŁĄD] Dodanie bez wybranej książki i sprzedaż bez ceny
-# 400 VALIDATION_ERROR, dwa komunikaty
-POST {{baseUrl}}/api/books
-Content-Type: application/json
-
-{
-  "offerType": "sell"
-}
+### Moje książki
+# 200, lista moich książek, najnowsze na górze
+GET {{baseUrl}}/api/books/my
 
 ### Edycja mojej książki
-# 200, zmieniam tylko ofertę i opis, tytuł i autor zostają z Google
+# 200, zmieniam ofertę, opis, recenzję i ocenę,
+# title/author zostają z google bez zmian
 PUT {{baseUrl}}/api/books/{{myBookId}}
 Content-Type: application/json
 
 {
   "description": "Wydanie z 2010 roku.",
+  "review": "Druga lektura po latach - dalej robi wrażenie.",
+  "rating": 4,
+  "offerType": "free"
+}
+
+### Usunięcie mojej książki
+# 200, potem w "Moje książki" jej już nie ma
+DELETE {{baseUrl}}/api/books/{{bookToDeleteId}}
+
+
+# =========================================================
+# 5. KSIĄŻKI - BŁĘDY (zalogowany)
+# =========================================================
+
+### [BŁĄD] Podgląd: ISBN za krótki
+# 400 VALIDATION_ERROR "ISBN musi mieć 10 albo 13 znaków"
+GET {{baseUrl}}/api/books/lookup?isbn=123
+
+### [BŁĄD] Podgląd: ISBN którego nie ma w google
+# 404 GOOGLE_BOOK_NOT_FOUND
+GET {{baseUrl}}/api/books/lookup?isbn=9780000000000
+
+### [BŁĄD] Dodanie bez ISBN
+# 400 VALIDATION_ERROR - bez ISBN NIE DA SIĘ dodać książki
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "offerType": "free"
+}
+
+### [BŁĄD] Dodanie z ISBN którego nie ma w google
+# 400 GOOGLE_BOOK_NOT_FOUND - nie dodam wymyślonej książki
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "isbn": "9780000000000",
+  "offerType": "free"
+}
+
+### [BŁĄD] Sprzedaż bez ceny
+# 400 VALIDATION_ERROR "Przy sprzedaży podaj cenę większą od 0"
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "isbn": "{{isbn}}",
+  "offerType": "sell"
+}
+
+### [BŁĄD] Zły typ oferty
+# 400 VALIDATION_ERROR, dozwolone tylko lend / exchange / sell / free
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "isbn": "{{isbn}}",
+  "offerType": "sprzedam"
+}
+
+### [BŁĄD] Ocena spoza zakresu
+# 400 VALIDATION_ERROR, rating musi być 1-5
+PUT {{baseUrl}}/api/books/{{myBookId}}
+Content-Type: application/json
+
+{
+  "rating": 7,
   "offerType": "free"
 }
 
 
 # =========================================================
-# 5. CUDZA KSIĄŻKA - DRUGIE KONTO
-# sprawdzam czy ktoś inny nie może ruszyć moich książek
+# 6. CUDZA KSIĄŻKA - DRUGIE KONTO
+# sprawdzam czy ktoś inny nie ruszy moich książek
 # =========================================================
 
 ### Rejestracja drugiego konta
-# za pierwszym razem 201, potem 409 i wtedy od razu przechodzę do logowania
+# pierwszy raz 201, potem 409 i wtedy od razu logowanie
 POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
@@ -262,16 +335,17 @@ Content-Type: application/json
 }
 
 ### [BŁĄD] Edycja cudzej książki
-# 403 FORBIDDEN, a w pgAdminie książka ma zostać bez zmian
+# 403 FORBIDDEN, w pgAdminie książka ma zostać BEZ ZMIAN
 PUT {{baseUrl}}/api/books/{{myBookId}}
 Content-Type: application/json
 
 {
+  "description": "Zmienione przez kogoś innego",
   "offerType": "free"
 }
 
 ### [BŁĄD] Usunięcie cudzej książki
-# 403 FORBIDDEN, książka ma dalej być w bazie
+# 403 FORBIDDEN, książka dalej ma być w bazie
 DELETE {{baseUrl}}/api/books/{{myBookId}}
 
 ### Moje książki drugiego konta
@@ -282,17 +356,17 @@ GET {{baseUrl}}/api/books/my
 
 
 # =========================================================
-# 6. USUWANIE KONTA - NA SAMYM KOŃCU, BO KASUJE DANE
+# 7. USUWANIE KONTA - NA SAMYM KOŃCU, BO KASUJE DANE
 # =========================================================
 #
-# uwaga: na ten moment endpoint bierze username i email z body, więc
-# zalogowany user może usunąć CUDZE konto, do poprawki przy ustawieniach konta
-# (ma usuwać tylko konto zalogowanego, czyli brać id z sesji)
+# UWAGA: na ten moment endpoint bierze username i email z body, czyli
+# zalogowany user może usunąć CUDZE konto - TODO do poprawki przy
+# ustawieniach konta (ma brać id z sesji)
 #
 # po usunięciu konta jego książki też znikają (ON DELETE CASCADE)
 
 ### Usunięcie konta (wymaga zalogowania)
-# 200 i dane usuniętego usera
+# 200 + dane usuniętego usera
 DELETE {{baseUrl}}/api/users/delete
 Content-Type: application/json
 
@@ -301,7 +375,7 @@ Content-Type: application/json
   "email": "drugi@example.com"
 }
 
-### [BŁĄD] Usunięcie konta, którego nie ma
+### [BŁĄD] Usunięcie konta którego nie ma
 # 404 USER_NOT_FOUND
 DELETE {{baseUrl}}/api/users/delete
 Content-Type: application/json
