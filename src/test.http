@@ -1,37 +1,45 @@
-# BookFlow, testy API w REST Client (VS Code)
+# =========================================================
+# BookFlow - moje testy API (REST Client w VS Code)
+# =========================================================
 #
-# Adres backendu jest w zmiennej baseUrl. Przy zmianie portu poprawiasz go
-# w jednym miejscu, a w żądaniach wpisujesz {{baseUrl}}.
+# ogólnie jak to działa: REST Client zapamiętuje cookie tak jak przeglądarka,
+# więc po zalogowaniu kolejne żądania lecą już z sesją, a jak chce być znowu
+# niezalogowany to albo się wylogowuje, albo restartuje backend (rs w terminalu),
+# bo na ten moment sesje są trzymane w pamięci serwera i restart je kasuje
 #
-# REST Client zapamiętuje cookie między żądaniami, tak jak przeglądarka.
-# Po zalogowaniu kolejne żądania idą więc już z sesją. Żeby wrócić do stanu
-# "niezalogowany", wyloguj się albo zrestartuj backend. Sesje są na razie
-# trzymane w pamięci serwera, więc restart je kasuje.
+# jak się zaloguje innym kontem to REST Client nadpisuje cookie, czyli od tej
+# chwili wszystko idzie jako ten drugi użytkownik
+#
+# id książek sprawdzam w pgAdminie: SELECT id, title, owner_id FROM books;
 
 @baseUrl = http://localhost:3000
 
+# id mojej książki (konto główne) - zmieniam na takie, które jest w bazie
+@myBookId = 1
 
-############################################################
-# CZĘŚĆ 1. ZAPYTANIA PODSTAWOWE (poprawne dane)
-############################################################
+# id książki do usunięcia - najlepiej tej dodanej w teście "Dodanie książki"
+@bookToDeleteId = 5
 
-### Rejestracja nowego użytkownika
-# Oczekiwany wynik: 201 Created, w odpowiedzi id, username i email.
-# Przy drugim uruchomieniu dostaniesz 409, bo taki użytkownik już jest.
-# Żeby znowu zobaczyć 201, zmień username i email.
+
+# =========================================================
+# 1. UŻYTKOWNIK - KONTO GŁÓWNE
+# =========================================================
+
+### Rejestracja konta głównego
+# za pierwszym razem 201, przy każdym kolejnym 409, bo konto już jest,
+# więc jak chce znowu zobaczyć 201 to zmieniam username i email
 POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
 {
-  "username": "IdontLoweBooks12",
-  "email": "bookhater12@example.com"
-
+  "username": "BookLover23",
+  "email": "book@example.com",
+  "password": "BookFlow!2026"
 }
 
-### Logowanie
-# Oczekiwany wynik: 200 OK.
-# W nagłówkach odpowiedzi szukaj Set-Cookie z connect.sid. Jeśli jest,
-# serwer utworzył sesję.
+### Logowanie kontem głównym
+# 200, a w nagłówkach odpowiedzi ma być Set-Cookie z connect.sid,
+# jak jest to znaczy, że sesja powstała
 POST {{baseUrl}}/api/users/login
 Content-Type: application/json
 
@@ -40,41 +48,23 @@ Content-Type: application/json
   "password": "BookFlow!2026"
 }
 
-### Kim jestem (wymaga zalogowania)
-# Uruchom po logowaniu.
-# Oczekiwany wynik: 200 OK, w user są id, username i email.
-# Pola password_hash nie może tu być.
+### Kim jestem
+# po zalogowaniu 200 i dane usera (id, username, email), bez password_hash,
+# a bez logowania 401 NOT_AUTHENTICATED
 GET {{baseUrl}}/api/users/me
 
 ### Wylogowanie
-# Tego endpointu jeszcze nie ma, dopisujemy go dzisiaj.
-# Oczekiwany wynik: 200 OK. Po nim /me ma zwracać 401.
+# 200, w nagłówkach Set-Cookie z datą z 1970, czyli przeglądarka kasuje cookie,
+# po tym /me ma już zwracać 401
 POST {{baseUrl}}/api/users/logout
 
-### Usuwanie użytkownika
-# Oczekiwany wynik: 200 OK, w odpowiedzi usunięty użytkownik.
-# Na razie endpoint nie sprawdza, kto go wywołuje, więc każdy może usunąć
-# każde konto. Zmieni się to po dodaniu requireAuth.
-DELETE {{baseUrl}}/api/users/delete
-Content-Type: application/json
 
-{
-  "username": "BookLover23",
-  "email": "book@example.com"
-}
+# =========================================================
+# 2. UŻYTKOWNIK - BŁĘDY (wszystko tutaj ma się NIE udać)
+# =========================================================
 
-
-############################################################
-# CZĘŚĆ 2. TESTY BŁĘDÓW I PRZYPADKÓW BRZEGOWYCH
-#
-# Każde żądanie z tej części ma się NIE udać.
-# W komentarzu masz status i kod error, które powinny wrócić.
-# Jeśli wraca 201 albo 200, coś jest nie tak.
-############################################################
-
-### [TEST] Rejestracja: ten sam użytkownik drugi raz
-# Najpierw uruchom zwykłą rejestrację z części 1.
-# Oczekiwany wynik: 409 Conflict, error: USER_ALREADY_EXISTS
+### [BŁĄD] Rejestracja tego samego usera drugi raz
+# 409 USER_ALREADY_EXISTS
 POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
@@ -84,9 +74,8 @@ Content-Type: application/json
   "password": "BookFlow!2026"
 }
 
-### [TEST] Rejestracja: zły format e-maila
-# Oczekiwany wynik: 400 Bad Request, error: VALIDATION_ERROR,
-# w errors jeden komunikat o e-mailu.
+### [BŁĄD] Rejestracja ze złym mailem
+# 400 VALIDATION_ERROR, jeden komunikat o mailu
 POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
@@ -96,10 +85,9 @@ Content-Type: application/json
   "password": "BookFlow!2026"
 }
 
-### [TEST] Rejestracja: kilka błędów naraz
-# Pusty username, zły e-mail i za słabe hasło.
-# Oczekiwany wynik: 400, error: VALIDATION_ERROR, w errors trzy komunikaty.
-# Sprawdza, czy walidacja zbiera wszystkie błędy, a nie kończy na pierwszym.
+### [BŁĄD] Rejestracja z kilkoma błędami naraz
+# 400 VALIDATION_ERROR i trzy komunikaty, sprawdzam czy walidacja zbiera
+# wszystkie błędy, a nie kończy na pierwszym
 POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
@@ -109,10 +97,9 @@ Content-Type: application/json
   "password": "abc"
 }
 
-### [TEST] Rejestracja: brak pola email w JSON-ie
-# Pola w ogóle nie ma, to coś innego niż pusty napis "".
-# W kodzie userData.email ma wtedy wartość undefined.
-# Oczekiwany wynik: 400, error: VALIDATION_ERROR. Przed poprawką serwer zwracał tu 500.
+### [BŁĄD] Rejestracja bez pola email
+# pola w ogóle nie ma, to nie to samo co pusty napis "",
+# 400 VALIDATION_ERROR, kiedyś tu był 500 bo .trim() się wysypywał na undefined
 POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
@@ -121,8 +108,8 @@ Content-Type: application/json
   "password": "BookFlow!2026"
 }
 
-### [TEST] Rejestracja: brak pola password w JSON-ie
-# Oczekiwany wynik: 400, error: VALIDATION_ERROR, komunikat o pustym haśle.
+### [BŁĄD] Rejestracja bez pola password
+# 400 VALIDATION_ERROR, komunikat o pustym haśle
 POST {{baseUrl}}/api/users/register
 Content-Type: application/json
 
@@ -131,10 +118,9 @@ Content-Type: application/json
   "email": "bezhasla@example.com"
 }
 
-### [TEST] Logowanie: złe hasło
-# Oczekiwany wynik: 401 Unauthorized, error: INVALID_CREDENTIALS,
-# komunikat "Invalid email or password".
-# W nagłówkach nie może być Set-Cookie, bo sesja nie powinna powstać.
+### [BŁĄD] Logowanie ze złym hasłem
+# 401 INVALID_CREDENTIALS, "Invalid email or password",
+# i NIE może być Set-Cookie, bo sesja nie powinna powstać
 POST {{baseUrl}}/api/users/login
 Content-Type: application/json
 
@@ -143,10 +129,9 @@ Content-Type: application/json
   "password": "ZleHaslo!123"
 }
 
-### [TEST] Logowanie: e-mail, którego nie ma w bazie
-# Oczekiwany wynik: 401, error: INVALID_CREDENTIALS i ten sam komunikat
-# co przy złym haśle. Dzięki temu z odpowiedzi nie da się wyczytać,
-# czy dane konto istnieje.
+### [BŁĄD] Logowanie na maila, którego nie ma w bazie
+# 401 INVALID_CREDENTIALS i ten sam komunikat co przy złym haśle,
+# specjalnie tak, żeby nikt nie sprawdził tym sposobem czy dany mail ma konto
 POST {{baseUrl}}/api/users/login
 Content-Type: application/json
 
@@ -155,13 +140,169 @@ Content-Type: application/json
   "password": "BookFlow!2026"
 }
 
-### [TEST] /me bez zalogowania
-# Uruchom po restarcie backendu albo po wylogowaniu.
-# Oczekiwany wynik: 401, error: NOT_AUTHENTICATED
-GET {{baseUrl}}/api/users/me
 
-### [TEST] Usuwanie użytkownika, którego nie ma
-# Oczekiwany wynik: 404 Not Found, error: USER_NOT_FOUND
+# =========================================================
+# 3. KSIĄŻKI - BEZ LOGOWANIA
+# (najpierw restart backendu albo wylogowanie)
+# =========================================================
+
+### Katalog
+# 200, lista dostępnych książek razem z owner_username
+GET {{baseUrl}}/api/books
+
+### Katalog z wyszukiwaniem
+# 200, tylko książki z "prus" w tytule albo autorze, wielkość liter nie ma znaczenia
+GET {{baseUrl}}/api/books?search=prus
+
+### Jedna książka
+# 200 i dane książki
+GET {{baseUrl}}/api/books/{{myBookId}}
+
+### [BŁĄD] Książka, której nie ma
+# 404 BOOK_NOT_FOUND
+GET {{baseUrl}}/api/books/99999
+
+### [BŁĄD] Moje książki bez logowania
+# 401 NOT_AUTHENTICATED, bo /my jest za requireAuth
+GET {{baseUrl}}/api/books/my
+
+### [BŁĄD] Dodanie książki bez logowania
+# 401 NOT_AUTHENTICATED
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "title": "Bez logowania",
+  "author": "Nikt",
+  "offerType": "free"
+}
+
+
+# =========================================================
+# 4. KSIĄŻKI - ZALOGOWANY (konto główne)
+# (najpierw "Logowanie kontem głównym" z części 1)
+# =========================================================
+
+### Szukanie w Google Books
+# 200 i lista max 10 książek z googleBooksId, tytułem, autorem i okładką,
+# z wyników kopiuje googleBooksId do dodania książki niżej
+GET {{baseUrl}}/api/books/lookup?q=lalka prus
+
+### [BŁĄD] Szukanie z za krótkim tekstem
+# 400 VALIDATION_ERROR, trzeba wpisać min. 2 znaki
+GET {{baseUrl}}/api/books/lookup?q=a
+
+### Dodanie książki z Google Books
+# 201, tytuł/autor/okładka/isbn same się uzupełniają z Google,
+# googleBooksId wklejam z wyników wyszukiwania wyżej
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "googleBooksId": "7eIQAgAAQBAJ",
+  "description": "Stan dobry, lekko pozaginane rogi.",
+  "offerType": "sell",
+  "price": 20
+}
+
+### [BŁĄD] Dodanie książki z wymyślonym googleBooksId
+# 400 GOOGLE_BOOK_NOT_FOUND, czyli nie da się dodać książki, której nie ma
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "googleBooksId": "SzaryPortfelKomnataBiedy",
+  "offerType": "free"
+}
+
+### [BŁĄD] Dodanie bez wybranej książki i sprzedaż bez ceny
+# 400 VALIDATION_ERROR, dwa komunikaty
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "offerType": "sell"
+}
+
+### Edycja mojej książki
+# 200, zmieniam tylko ofertę i opis, tytuł i autor zostają z Google
+PUT {{baseUrl}}/api/books/{{myBookId}}
+Content-Type: application/json
+
+{
+  "description": "Wydanie z 2010 roku.",
+  "offerType": "free"
+}
+
+
+# =========================================================
+# 5. CUDZA KSIĄŻKA - DRUGIE KONTO
+# sprawdzam czy ktoś inny nie może ruszyć moich książek
+# =========================================================
+
+### Rejestracja drugiego konta
+# za pierwszym razem 201, potem 409 i wtedy od razu przechodzę do logowania
+POST {{baseUrl}}/api/users/register
+Content-Type: application/json
+
+{
+  "username": "DrugiUser",
+  "email": "drugi@example.com",
+  "password": "BookFlow!2026"
+}
+
+### Logowanie drugim kontem
+# od tego momentu wszystko idzie jako DrugiUser
+POST {{baseUrl}}/api/users/login
+Content-Type: application/json
+
+{
+  "email": "drugi@example.com",
+  "password": "BookFlow!2026"
+}
+
+### [BŁĄD] Edycja cudzej książki
+# 403 FORBIDDEN, a w pgAdminie książka ma zostać bez zmian
+PUT {{baseUrl}}/api/books/{{myBookId}}
+Content-Type: application/json
+
+{
+  "offerType": "free"
+}
+
+### [BŁĄD] Usunięcie cudzej książki
+# 403 FORBIDDEN, książka ma dalej być w bazie
+DELETE {{baseUrl}}/api/books/{{myBookId}}
+
+### Moje książki drugiego konta
+# 200 i pusta lista "books": []
+GET {{baseUrl}}/api/books/my
+
+# żeby wrócić na konto główne odpalam znowu "Logowanie kontem głównym" z części 1
+
+
+# =========================================================
+# 6. USUWANIE KONTA - NA SAMYM KOŃCU, BO KASUJE DANE
+# =========================================================
+#
+# uwaga: na ten moment endpoint bierze username i email z body, więc
+# zalogowany user może usunąć CUDZE konto, do poprawki przy ustawieniach konta
+# (ma usuwać tylko konto zalogowanego, czyli brać id z sesji)
+#
+# po usunięciu konta jego książki też znikają (ON DELETE CASCADE)
+
+### Usunięcie konta (wymaga zalogowania)
+# 200 i dane usuniętego usera
+DELETE {{baseUrl}}/api/users/delete
+Content-Type: application/json
+
+{
+  "username": "DrugiUser",
+  "email": "drugi@example.com"
+}
+
+### [BŁĄD] Usunięcie konta, którego nie ma
+# 404 USER_NOT_FOUND
 DELETE {{baseUrl}}/api/users/delete
 Content-Type: application/json
 

@@ -15,6 +15,20 @@ import {
   loginUser,
 } from "./src/users/users.js";
 
+import {
+  getAvailableBooks_DB,
+  getBooksByOwner_DB,
+  getBookById_DB,
+  addBook_DB,
+  updateBook_DB,
+  removeBook_DB,
+} from "./src/books/booksActionsDB.js";
+import { validateBookData } from "./src/books/booksValidation.js";
+import {
+  searchGoogleBooks,
+  getGoogleBookById,
+} from "./src/books/googleBooks.js";
+
 import express from "express";
 import cors from "cors";
 import session from "express-session";
@@ -31,6 +45,7 @@ app.use(
 );
 const port = 3000;
 
+// SESSION config - cookie tylko po http na localhost, dlatego secure: false
 app.use(
   session({
     secret: process.env.SESSION_SECRET,
@@ -40,7 +55,7 @@ app.use(
       httpOnly: true,
       secure: false,
       sameSite: "lax",
-      maxAge: 1000 * 60 * 60 * 24,
+      maxAge: 1000 * 60 * 60 * 24, // 1 dzien
     },
   }),
 );
@@ -50,6 +65,11 @@ app.get("/", (req, res) => {
   res.send("BOOKSHARING BACKEND IS LIVE");
 });
 
+// ==========================================
+// USERS
+// ==========================================
+
+/* ENDPOINT REJESTRACJI */
 app.post("/api/users/register", async (req, res) => {
   const { username, email, password } = req.body;
   const newUser = await registerUser(username, email, password);
@@ -100,7 +120,7 @@ app.post("/api/users/login", async (req, res) => {
 
   if (status === 200) {
     console.log(`Użytkownik ${email}: Zalogowano!`);
-    //Session
+    //Session - regenerate daje nowe ID sesji (session fixation)
     console.log("A");
     return req.session.regenerate((err) => {
       console.log("B");
@@ -117,35 +137,7 @@ app.post("/api/users/login", async (req, res) => {
   res.status(status).json(loginResult);
 });
 
-app.listen(port, () => {
-  console.log(`Booksharing App listening on: ${port}`);
-});
-
-app.use(express.static("public"));
-
-app.locals = {
-  title: "BookSharing Backend",
-  email: "kontakt@patrykkarolczak.pl",
-};
-
-app.delete("/api/users/delete", requireAuth, async (req, res) => {
-  const { username, email } = req.body;
-
-  const result = await removeUser_DB({ username, email });
-
-  let status = 200;
-
-  if (result.error === "USER_NOT_FOUND") {
-    status = 404;
-  }
-
-  if (result.error === "DELETE_ERROR") {
-    status = 500;
-  }
-
-  res.status(status).json(result);
-});
-
+/* ENDPOINT WYLOGOWANIA */
 app.post("/api/users/logout", requireAuth, async (req, res) => {
   return req.session.destroy((err) => {
     if (err) {
@@ -168,22 +160,20 @@ app.post("/api/users/logout", requireAuth, async (req, res) => {
   });
 });
 
-//ENDPOINT USERA
+//ENDPOINT USERA - kto jest zalogowany
 app.get("/api/users/me", requireAuth, async (req, res) => {
-  // 1. pobierz ID z sesji
+  // 1. pobierz ID z sesji (requireAuth juz sprawdzil ze jest)
   const userSessionID = req.session.loggedUserId;
 
-  // 2. brak ID w sesji → 401
-
-  // 3. pobierz użytkownika z bazy po ID
+  // 2. pobierz użytkownika z bazy po ID
   const result = await checkIfExistByID_DB(userSessionID);
 
-  // 4. błąd bazy → 500
+  // 3. błąd bazy → 500
   if (result.error === "DB_ERROR") {
     return res.status(500).json(result);
   }
 
-  // 5. użytkownika nie ma w bazie → zniszcz sesję, 401
+  // 4. użytkownika nie ma w bazie → zniszcz sesję, 401
   if (result.error === "USER_NOT_FOUND") {
     return req.session.destroy((err) => {
       if (err) {
@@ -204,35 +194,253 @@ app.get("/api/users/me", requireAuth, async (req, res) => {
     });
   }
 
-  // 6. użytkownik znaleziony → 200
+  // 5. użytkownik znaleziony → 200
   res.status(200).json(result);
 });
 
-// const user1 = addUser(
-//   "BookLover_23",
-//   "booklover23@example.com",
-//   "BookFlow!2026",
-// );
+/* USUWANIE KONTA */
+// TODO: na ten moment bierze username i email z body, czyli zalogowany user
+// moze usunac CUDZE konto!! poprawic przy ustawieniach -> id z sesji
+app.delete("/api/users/delete", requireAuth, async (req, res) => {
+  const { username, email } = req.body;
 
-// console.log(user1);
-// console.log(getUsers());
-// const user1 = addUser("Spajkowiecki", "lubiePlacki123", "kontakt@chujownia.pl");
-// const user2 = addUser("Karolek", "karolek123", "karolek@chujownia.pl");
-// const user3 = addUser("Janek", "janek123", "janek@chujownia.pl");
-// const user4 = addUser("Andrzejek", "andrzejek123", "andrzejek@chujownia.pl");
+  const result = await removeUser_DB({ username, email });
 
-// //const users = getUsers();
+  let status = 200;
 
-// const user = getUserByEmail("janek@chujownia.pl");
+  if (result.error === "USER_NOT_FOUND") {
+    status = 404;
+  }
 
-// const modifiedUser = getUserByID(user.id);
+  if (result.error === "DELETE_ERROR") {
+    status = 500;
+  }
 
-// const newUser = updateUser(modifiedUser.id, {
-//   username: "Mateusz",
-// });
+  res.status(status).json(result);
+});
 
-// console.log(`Użytkownik przed zmianą %o, po zmianie %s`, user, newUser);
+// ==========================================
+// KSIĄŻKI (BOOKS)
+// ==========================================
+// UWAGA na kolejnosc: /lookup i /my MUSZA byc nad /:id,
+// bo express sprawdza po kolei i "my" wzialby jako id
 
-// removeUserByID(user1.id);
+//KATALOG - dostępne książki, public (bez logowania), np. /api/books?search=prus
+app.get("/api/books", async (req, res) => {
+  const search = req.query.search;
 
-// console.error(`Użytkownicy po zmianie modyfikacji tablicy: `, getUsers());
+  const result = await getAvailableBooks_DB(search);
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+//SEARCH w Google Books - podpowiedzi w formularzu "dodaj książkę"
+//request idzie przez nasz backend zeby klucz API zostal w .env
+app.get("/api/books/lookup", requireAuth, async (req, res) => {
+  const query = req.query.q;
+
+  if (typeof query !== "string" || query.trim().length < 2) {
+    return res.status(400).json({
+      response: false,
+      books: [],
+      error: "VALIDATION_ERROR",
+      errors: ["Wpisz co najmniej 2 znaki"],
+    });
+  }
+
+  const result = await searchGoogleBooks(query.trim());
+
+  if (result.error === "GOOGLE_API_ERROR") {
+    // 502 = google nie dziala, a nie my
+    return res.status(502).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+//MOJE KSIĄŻKI - tylko zalogowany, owner bierzemy z sesji
+app.get("/api/books/my", requireAuth, async (req, res) => {
+  const result = await getBooksByOwner_DB(req.session.loggedUserId);
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+//JEDNA KSIĄŻKA po id
+app.get("/api/books/:id", async (req, res) => {
+  const bookId = Number(req.params.id);
+
+  const result = await getBookById_DB(bookId);
+
+  if (result.error === "BOOK_NOT_FOUND") {
+    return res.status(404).json(result);
+  }
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+//DODANIE KSIĄŻKI
+//frontend wysyla tylko googleBooksId + swoje rzeczy (oferta, opis, recenzja, ocena),
+//title/author/cover/isbn bierzemy z Google zeby nikt nie dodal wymyslonej ksiazki
+app.post("/api/books", requireAuth, async (req, res) => {
+  const { googleBooksId, description, review, rating, offerType, price } =
+    req.body;
+
+  //1. walidacja danych z formularza
+  const validation = validateBookData(
+    { googleBooksId, description, review, rating, offerType, price },
+    true,
+  );
+  if (!validation.response) {
+    return res.status(400).json(validation);
+  }
+
+  //2. CHECK w google czy taka ksiazka w ogole istnieje
+  const googleResult = await getGoogleBookById(googleBooksId.trim());
+
+  if (googleResult.error === "GOOGLE_BOOK_NOT_FOUND") {
+    return res.status(400).json(googleResult);
+  }
+
+  if (googleResult.error === "GOOGLE_API_ERROR") {
+    return res.status(502).json(googleResult);
+  }
+
+  //3. skladamy obiekt ksiazki - dane z google + dane od usera
+  const googleBook = googleResult.book;
+
+  const newBook = {
+    ownerId: req.session.loggedUserId,
+    googleBooksId: googleBook.googleBooksId,
+    title: googleBook.title,
+    author: googleBook.author,
+    coverUrl: googleBook.coverUrl,
+    isbn: googleBook.isbn,
+    description: description ? description.trim() : null, // stan egzemplarza
+    review: review ? review.trim() : null, // recenzja usera
+    rating: rating ? rating : null, // ocena 1-5
+    offerType: offerType,
+    price: offerType === "sell" ? price : null, // cena TYLKO przy sprzedazy
+  };
+
+  const result = await addBook_DB(newBook);
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(201).json(result);
+});
+
+//EDYCJA KSIĄŻKI - tylko owner
+//title i author sa z google wiec ich nie zmieniamy, tylko oferta/opis/recenzja/ocena
+app.put("/api/books/:id", requireAuth, async (req, res) => {
+  const bookId = Number(req.params.id);
+
+  //jak id to nie liczba (np. /api/books/abc) to od razu 400, a nie blad bazy
+  if (Number.isNaN(bookId)) {
+    return res.status(400).json({
+      response: false,
+      book: null,
+      error: "VALIDATION_ERROR",
+      errors: ["Nieprawidłowe id książki"],
+    });
+  }
+
+  //1. czy ksiazka istnieje
+  const existing = await getBookById_DB(bookId);
+  if (existing.error === "BOOK_NOT_FOUND") {
+    return res.status(404).json(existing);
+  }
+  if (existing.error === "DB_ERROR") {
+    return res.status(500).json(existing);
+  }
+
+  //2. czy to ksiazka zalogowanego usera (401 = kim jestes, 403 = nie twoje)
+  if (existing.book.owner_id !== req.session.loggedUserId) {
+    return res.status(403).json({
+      response: false,
+      book: null,
+      error: "FORBIDDEN",
+      errors: ["Możesz edytować tylko swoje książki"],
+    });
+  }
+
+  //3. walidacja - bez googleBooksId bo ksiazka juz jest
+  const { description, review, rating, offerType, price } = req.body;
+  const validation = validateBookData(
+    { description, review, rating, offerType, price },
+    false,
+  );
+  if (!validation.response) {
+    return res.status(400).json(validation);
+  }
+
+  //4. zapis
+  const result = await updateBook_DB(bookId, {
+    description: description ? description.trim() : null,
+    review: review ? review.trim() : null,
+    rating: rating ? rating : null,
+    offerType: offerType,
+    price: offerType === "sell" ? price : null,
+  });
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+//USUNIĘCIE KSIĄŻKI - tylko owner
+app.delete("/api/books/:id", requireAuth, async (req, res) => {
+  const bookId = Number(req.params.id);
+
+  const existing = await getBookById_DB(bookId);
+  if (existing.error === "BOOK_NOT_FOUND") {
+    return res.status(404).json(existing);
+  }
+  if (existing.error === "DB_ERROR") {
+    return res.status(500).json(existing);
+  }
+
+  if (existing.book.owner_id !== req.session.loggedUserId) {
+    return res.status(403).json({
+      response: false,
+      book: null,
+      error: "FORBIDDEN",
+      errors: ["Możesz usuwać tylko swoje książki"],
+    });
+  }
+
+  const result = await removeBook_DB(bookId);
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+app.use(express.static("public"));
+
+app.locals = {
+  title: "BookSharing Backend",
+  email: "kontakt@patrykkarolczak.pl",
+};
+
+// listen na samym koncu, jak juz wszystkie endpointy sa zarejestrowane
+app.listen(port, () => {
+  console.log(`Booksharing App listening on: ${port}`);
+});
