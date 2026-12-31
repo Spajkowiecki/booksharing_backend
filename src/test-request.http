@@ -12,16 +12,24 @@
 @baseUrl = http://localhost:3000
 
 # ksiazka BookLover23 na WYPOŻYCZENIE (offer_type = lend, status = available)
-@lendBookId = 9
+# @lendBookId = 24
+
+# wypożyczona
+@lendBookId = 24
+# ---------------- 
+@lendBookId2 = 23
+@lendBookId3 = 22
+@lendBookId4 = 13
+@lendBookId5 = 12
 
 # id prosby - wpisuje z odpowiedzi "Wysłanie prośby" (pole "id")
-@requestId = 1
+@requestId = 7
 
 # do testu LIMITU: 4 rozne dostepne ksiazki BookLover23
-@limitBook1 = 6
-@limitBook2 = 7
-@limitBook3 = 8
-@limitBook4 = 10
+@limitBook1 = 23
+@limitBook2 = 22
+@limitBook3 = 13
+@limitBook4 = 12
 
 
 # =========================================================
@@ -33,7 +41,7 @@ POST {{baseUrl}}/api/users/login
 Content-Type: application/json
 
 {
-  "email": "drugi@example.com",
+  "email": "book@example.com",
   "password": "BookFlow!2026"
 }
 
