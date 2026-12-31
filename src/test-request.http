@@ -1,0 +1,246 @@
+# =========================================================
+# BookFlow - testy PRÓŚB O KSIĄŻKĘ (REST Client)
+# =========================================================
+#
+# scenariusz: DrugiUser prosi o ksiazke BookLover23, BookLover23 odpowiada
+# cookie jest jedno, wiec "kto jest zalogowany" zmieniam logowaniem
+#
+# przed testami w pgAdminie:
+#   SELECT id, title, owner_id, offer_type, status FROM books;
+# i wpisuje ponizej id ksiazek BookLover23
+
+@baseUrl = http://localhost:3000
+
+# ksiazka BookLover23 na WYPOŻYCZENIE (offer_type = lend, status = available)
+@lendBookId = 9
+
+# id prosby - wpisuje z odpowiedzi "Wysłanie prośby" (pole "id")
+@requestId = 1
+
+# do testu LIMITU: 4 rozne dostepne ksiazki BookLover23
+@limitBook1 = 6
+@limitBook2 = 7
+@limitBook3 = 8
+@limitBook4 = 10
+
+
+# =========================================================
+# 1. DRUGIUSER WYSYŁA PROŚBĘ
+# =========================================================
+
+### Logowanie DrugiUser
+POST {{baseUrl}}/api/users/login
+Content-Type: application/json
+
+{
+  "email": "drugi@example.com",
+  "password": "BookFlow!2026"
+}
+
+### Wysłanie prośby
+# 201, status "pending" - id z odpowiedzi wpisuje wyzej do @requestId
+POST {{baseUrl}}/api/requests
+Content-Type: application/json
+
+{
+  "bookId": {{lendBookId}},
+  "message": "Cześć! Mogę odebrać w sobotę w centrum."
+}
+
+### [BŁĄD] Ta sama prośba drugi raz
+# 409 REQUEST_ALREADY_EXISTS - jedna oczekujaca prosba na ksiazke
+POST {{baseUrl}}/api/requests
+Content-Type: application/json
+
+{
+  "bookId": {{lendBookId}}
+}
+
+### [BŁĄD] Prośba o książkę której nie ma
+# 404 BOOK_NOT_FOUND
+POST {{baseUrl}}/api/requests
+Content-Type: application/json
+
+{
+  "bookId": 99999
+}
+
+### Moje wysłane prośby
+# 200, jest prosba "pending", owner_email = null (maila jeszcze nie widac!)
+GET {{baseUrl}}/api/requests/outgoing
+
+### [BŁĄD] DrugiUser próbuje sam zaakceptować
+# 403 FORBIDDEN "Tylko właściciel książki może to zrobić"
+PUT {{baseUrl}}/api/requests/{{requestId}}/status
+Content-Type: application/json
+
+{
+  "status": "accepted"
+}
+
+
+# =========================================================
+# 2. BOOKLOVER23 ODPOWIADA
+# =========================================================
+
+### Logowanie BookLover23
+POST {{baseUrl}}/api/users/login
+Content-Type: application/json
+
+{
+  "email": "book@example.com",
+  "password": "BookFlow!2026"
+}
+
+### Prośby o moje książki
+# 200, prosba od DrugiUser, requester_email = null
+GET {{baseUrl}}/api/requests/incoming
+
+### [BŁĄD] Prośba o własną książkę
+# 400 OWN_BOOK
+POST {{baseUrl}}/api/requests
+Content-Type: application/json
+
+{
+  "bookId": {{lendBookId}}
+}
+
+### [BŁĄD] Zły status
+# 400 INVALID_STATUS_CHANGE (pending -> returned nie wolno)
+PUT {{baseUrl}}/api/requests/{{requestId}}/status
+Content-Type: application/json
+
+{
+  "status": "returned"
+}
+
+### Akceptacja
+# 200, status "accepted"
+# w pgAdminie ksiazka ma teraz status "unavailable" (zniknela z katalogu)
+PUT {{baseUrl}}/api/requests/{{requestId}}/status
+Content-Type: application/json
+
+{
+  "status": "accepted"
+}
+
+### Prośby o moje książki po akceptacji
+# 200, TERAZ widac requester_email
+GET {{baseUrl}}/api/requests/incoming
+
+### Przekazanie książki
+# 200, status "completed", ksiazka w pgAdminie "lent"
+PUT {{baseUrl}}/api/requests/{{requestId}}/status
+Content-Type: application/json
+
+{
+  "status": "completed"
+}
+
+### Zwrot książki
+# 200, status "returned", ksiazka znowu "available" (wraca do katalogu)
+PUT {{baseUrl}}/api/requests/{{requestId}}/status
+Content-Type: application/json
+
+{
+  "status": "returned"
+}
+
+
+# =========================================================
+# 3. ANULOWANIE (nowa prośba)
+# =========================================================
+
+### Logowanie DrugiUser (znowu)
+POST {{baseUrl}}/api/users/login
+Content-Type: application/json
+
+{
+  "email": "drugi@example.com",
+  "password": "BookFlow!2026"
+}
+
+### Nowa prośba o tę samą książkę
+# 201 - poprzednia jest "returned", wiec mozna znowu (nowe id -> @requestId)
+POST {{baseUrl}}/api/requests
+Content-Type: application/json
+
+{
+  "bookId": {{lendBookId}},
+  "message": "Chcę przeczytać jeszcze raz :)"
+}
+
+### Anulowanie przez DrugiUser
+# 200, status "cancelled"
+PUT {{baseUrl}}/api/requests/{{requestId}}/status
+Content-Type: application/json
+
+{
+  "status": "cancelled"
+}
+
+
+# =========================================================
+# 4. LIMIT 3 AKTYWNYCH PRÓŚB (jako DrugiUser)
+# =========================================================
+# przed testem DrugiUser nie moze miec zadnej prosby "pending" ani "accepted"
+# (sprawdzam: GET outgoing, ewentualnie anuluje)
+
+### Prośba 1/3
+# 201
+POST {{baseUrl}}/api/requests
+Content-Type: application/json
+
+{ "bookId": {{limitBook1}} }
+
+### Prośba 2/3
+# 201
+POST {{baseUrl}}/api/requests
+Content-Type: application/json
+
+{ "bookId": {{limitBook2}} }
+
+### Prośba 3/3
+# 201
+POST {{baseUrl}}/api/requests
+Content-Type: application/json
+
+{ "bookId": {{limitBook3}} }
+
+### [BŁĄD] Prośba 4 - ponad limit
+# 409 REQUEST_LIMIT_REACHED
+POST {{baseUrl}}/api/requests
+Content-Type: application/json
+
+{ "bookId": {{limitBook4}} }
+
+### Moje wysłane prośby (do anulowania)
+# 3 x "pending" - biore id jednej i wpisuje do @requestId
+GET {{baseUrl}}/api/requests/outgoing
+
+### Anulowanie jednej z trzech
+# 200 "cancelled" -> zwalnia miejsce
+PUT {{baseUrl}}/api/requests/{{requestId}}/status
+Content-Type: application/json
+
+{ "status": "cancelled" }
+
+### Prośba 4 po anulowaniu
+# 201 - teraz sa 2 aktywne, wiec mozna
+POST {{baseUrl}}/api/requests
+Content-Type: application/json
+
+{ "bookId": {{limitBook4}} }
+
+
+# =========================================================
+# 5. BIBLIOTEKA UŻYTKOWNIKA (public)
+# =========================================================
+
+### Biblioteka BookLover23 (id = 3, sprawdz w pgAdminie)
+# 200, user BEZ maila + jego dostepne ksiazki alfabetycznie
+GET {{baseUrl}}/api/users/3/books
+
+### [BŁĄD] Użytkownik którego nie ma
+# 404 USER_NOT_FOUND
+GET {{baseUrl}}/api/users/99999/books

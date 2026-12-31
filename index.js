@@ -1,6 +1,7 @@
 import {
   removeUser_DB,
   checkIfExistByID_DB,
+  updateCity_DB,
 } from "./src/users/usersActionsDB.js";
 import "dotenv/config";
 
@@ -23,7 +24,20 @@ import {
   updateBook_DB,
   removeBook_DB,
   countAvailableByIsbn_DB,
+  getUserLibrary_DB,
 } from "./src/books/booksActionsDB.js";
+import {
+  getRequestById_DB,
+  getIncomingRequests_DB,
+  getOutgoingRequests_DB,
+  addRequest_DB,
+  changeRequestStatus_DB,
+  countActiveRequests_DB,
+} from "./src/requests/requestsActionsDB.js";
+
+//max tyle aktywnych prosb (pending + accepted) na jednego usera
+const MAX_ACTIVE_REQUESTS = 3;
+import { checkStatusChange } from "./src/requests/requestsRules.js";
 import {
   validateBookData,
   cleanIsbn,
@@ -173,6 +187,48 @@ app.post("/api/users/logout", requireAuth, async (req, res) => {
       errors: [],
     });
   });
+});
+
+//MIASTO zalogowanego usera - PUT /api/users/me/city  body: { "city": "Jarocin" }
+//pusty tekst albo null = usuniecie miasta
+app.put("/api/users/me/city", requireAuth, async (req, res) => {
+  let city = req.body.city;
+
+  if (city === undefined || city === null) {
+    city = "";
+  }
+
+  if (typeof city !== "string") {
+    return res.status(400).json({
+      response: false,
+      user: null,
+      error: "VALIDATION_ERROR",
+      errors: ["Miasto musi być tekstem"],
+    });
+  }
+
+  city = city.trim();
+
+  if (city.length > 100) {
+    return res.status(400).json({
+      response: false,
+      user: null,
+      error: "VALIDATION_ERROR",
+      errors: ["Nazwa miasta może mieć maksymalnie 100 znaków"],
+    });
+  }
+
+  //w bazie zamiast "" trzymam NULL
+  const result = await updateCity_DB(
+    req.session.loggedUserId,
+    city === "" ? null : city,
+  );
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
 });
 
 //ENDPOINT USERA - kto jest zalogowany
@@ -489,6 +545,240 @@ app.delete("/api/books/:id", requireAuth, async (req, res) => {
   }
 
   const result = await removeBook_DB(bookId);
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+// ==========================================
+// BIBLIOTEKA UŻYTKOWNIKA (public)
+// ==========================================
+
+//np. /api/users/3/books - user (bez maila) + jego dostepne ksiazki
+app.get("/api/users/:id/books", async (req, res) => {
+  const userId = Number(req.params.id);
+
+  if (Number.isNaN(userId)) {
+    return res.status(400).json({
+      response: false,
+      user: null,
+      books: [],
+      error: "VALIDATION_ERROR",
+      errors: ["Nieprawidłowe id użytkownika"],
+    });
+  }
+
+  const result = await getUserLibrary_DB(userId);
+
+  if (result.error === "USER_NOT_FOUND") {
+    return res.status(404).json(result);
+  }
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+// ==========================================
+// PROŚBY O KSIĄŻKĘ (REQUESTS)
+// ==========================================
+// UWAGA: /incoming i /outgoing nad /:id/status (tak samo jak przy books)
+
+//WYSŁANIE PROŚBY - body: { bookId, message, offeredBookId }
+//offeredBookId TYLKO przy wymianie - moja ksiazka, ktora daje w zamian
+app.post("/api/requests", requireAuth, async (req, res) => {
+  const userId = req.session.loggedUserId;
+  const bookId = Number(req.body.bookId);
+  let message = req.body.message;
+  const errors = [];
+
+  if (Number.isNaN(bookId)) {
+    errors.push("Nieprawidłowe id książki");
+  }
+
+  //wiadomosc opcjonalna, max 1000 znakow
+  if (message === undefined || message === null) {
+    message = null;
+  } else if (typeof message !== "string") {
+    errors.push("Wiadomość musi być tekstem");
+  } else if (message.trim().length > 1000) {
+    errors.push("Wiadomość może mieć maksymalnie 1000 znaków");
+  } else {
+    message = message.trim() === "" ? null : message.trim();
+  }
+
+  if (errors.length > 0) {
+    return res.status(400).json({
+      response: false,
+      request: null,
+      error: "VALIDATION_ERROR",
+      errors: errors,
+    });
+  }
+
+  //ksiazka musi istniec...
+  const bookResult = await getBookById_DB(bookId);
+
+  if (bookResult.error === "BOOK_NOT_FOUND") {
+    return res.status(404).json(bookResult);
+  }
+  if (bookResult.error === "DB_ERROR") {
+    return res.status(500).json(bookResult);
+  }
+
+  const book = bookResult.book;
+
+  //...nie moze byc moja...
+  if (book.owner_id === userId) {
+    return res.status(400).json({
+      response: false,
+      request: null,
+      error: "OWN_BOOK",
+      errors: ["Nie możesz poprosić o własną książkę"],
+    });
+  }
+
+  //...i musi byc dostepna
+  if (book.status !== "available") {
+    return res.status(409).json({
+      response: false,
+      request: null,
+      error: "BOOK_NOT_AVAILABLE",
+      errors: ["Ta książka jest teraz niedostępna"],
+    });
+  }
+
+  //LIMIT - max 3 aktywne prosby na osobe (kazda o inna ksiazke - tego pilnuje indeks w bazie)
+  const activeResult = await countActiveRequests_DB(userId);
+
+  if (activeResult.error === "DB_ERROR") {
+    return res.status(500).json(activeResult);
+  }
+
+  if (activeResult.count >= MAX_ACTIVE_REQUESTS) {
+    return res.status(409).json({
+      response: false,
+      request: null,
+      error: "REQUEST_LIMIT_REACHED",
+      errors: [
+        `Możesz mieć maksymalnie ${MAX_ACTIVE_REQUESTS} aktywne prośby. Poczekaj na odpowiedź albo anuluj którąś w „Moich udostępnieniach”.`,
+      ],
+    });
+  }
+
+  //WYMIANA - musze podac swoja dostepna ksiazke w zamian
+  let offeredBookId = null;
+
+  if (book.offer_type === "exchange") {
+    offeredBookId = Number(req.body.offeredBookId);
+
+    if (Number.isNaN(offeredBookId) || offeredBookId === 0) {
+      return res.status(400).json({
+        response: false,
+        request: null,
+        error: "VALIDATION_ERROR",
+        errors: ["Przy wymianie wybierz swoją książkę, którą dasz w zamian"],
+      });
+    }
+
+    const offeredResult = await getBookById_DB(offeredBookId);
+
+    if (
+      offeredResult.response !== true ||
+      offeredResult.book.owner_id !== userId ||
+      offeredResult.book.status !== "available"
+    ) {
+      return res.status(400).json({
+        response: false,
+        request: null,
+        error: "VALIDATION_ERROR",
+        errors: ["Książka na wymianę musi być Twoja i dostępna"],
+      });
+    }
+  }
+
+  const result = await addRequest_DB({
+    bookId: bookId,
+    requesterId: userId,
+    offeredBookId: offeredBookId,
+    message: message,
+  });
+
+  if (result.error === "REQUEST_ALREADY_EXISTS") {
+    return res.status(409).json(result);
+  }
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(201).json(result);
+});
+
+//PRZYCHODZĄCE - prosby o moje ksiazki
+app.get("/api/requests/incoming", requireAuth, async (req, res) => {
+  const result = await getIncomingRequests_DB(req.session.loggedUserId);
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+//WYSŁANE - moje prosby o cudze ksiazki
+app.get("/api/requests/outgoing", requireAuth, async (req, res) => {
+  const result = await getOutgoingRequests_DB(req.session.loggedUserId);
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+//ZMIANA STATUSU - body: { status: "accepted" | "rejected" | "cancelled" | "completed" | "returned" }
+//kto i na co moze zmienic -> src/requests/requestsRules.js
+app.put("/api/requests/:id/status", requireAuth, async (req, res) => {
+  const requestId = Number(req.params.id);
+  const newStatus = req.body.status;
+  const userId = req.session.loggedUserId;
+
+  if (Number.isNaN(requestId)) {
+    return res.status(400).json({
+      response: false,
+      request: null,
+      error: "VALIDATION_ERROR",
+      errors: ["Nieprawidłowe id prośby"],
+    });
+  }
+
+  const found = await getRequestById_DB(requestId);
+
+  if (found.error === "REQUEST_NOT_FOUND") {
+    return res.status(404).json(found);
+  }
+  if (found.error === "DB_ERROR") {
+    return res.status(500).json(found);
+  }
+
+  //czy ten user moze zrobic taka zmiane
+  const problem = checkStatusChange(found.request, userId, newStatus);
+
+  if (problem) {
+    return res.status(problem.status).json({
+      response: false,
+      request: null,
+      error: problem.error,
+      errors: [problem.message],
+    });
+  }
+
+  const result = await changeRequestStatus_DB(found.request, newStatus);
 
   if (result.error === "DB_ERROR") {
     return res.status(500).json(result);

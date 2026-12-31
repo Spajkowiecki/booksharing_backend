@@ -3,7 +3,7 @@ import { pool } from "../database/database.js";
 export async function checkIfExistByID_DB(id) {
   try {
     const result = await pool.query(
-      `SELECT id,email, username FROM users WHERE id = $1`,
+      `SELECT id, email, username, city FROM users WHERE id = $1`,
       [id],
     );
     if (!result.rows[0]) {
@@ -113,6 +113,26 @@ export async function removeUser_DB(user) {
       user: null,
       error: "DELETE_ERROR",
       errors: `There is problem with deleting user from DB ${error.message}`,
+    };
+  }
+}
+
+//MIASTO usera - widac je przy jego ksiazkach, zeby inni wiedzieli gdzie odebrac
+//city = null -> user usunal miasto
+export async function updateCity_DB(id, city) {
+  try {
+    const result = await pool.query(
+      `UPDATE users SET city = $1 WHERE id = $2 RETURNING id, email, username, city`,
+      [city, id],
+    );
+
+    return { response: true, user: result.rows[0], error: null, errors: [] };
+  } catch (error) {
+    return {
+      response: false,
+      user: null,
+      error: "DB_ERROR",
+      errors: [`Database query failed: ${error.message}`],
     };
   }
 }

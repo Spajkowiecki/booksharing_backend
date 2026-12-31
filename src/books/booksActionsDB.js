@@ -16,7 +16,7 @@ const bookColumns = `
 export async function getAvailableBooks_DB(search) {
   try {
     let query = `
-      SELECT ${bookColumns}, users.username AS owner_username
+      SELECT ${bookColumns}, users.username AS owner_username, users.city AS owner_city
       FROM books
       JOIN users ON users.id = books.owner_id
       WHERE books.status = 'available'
@@ -74,7 +74,7 @@ export async function getBooksByOwner_DB(ownerId) {
 export async function getBookById_DB(id) {
   try {
     const result = await pool.query(
-      `SELECT ${bookColumns}, users.username AS owner_username
+      `SELECT ${bookColumns}, users.username AS owner_username, users.city AS owner_city
        FROM books
        JOIN users ON users.id = books.owner_id
        WHERE books.id = $1`,
@@ -143,6 +143,51 @@ export async function countAvailableByIsbn_DB(isbns) {
       response: false,
       counts: {},
       covers: {},
+      error: "DB_ERROR",
+      errors: [`Database query failed: ${error.message}`],
+    };
+  }
+}
+
+//BIBLIOTEKA USERA - jego dane publiczne (bez maila!) + dostepne ksiazki alfabetycznie
+export async function getUserLibrary_DB(userId) {
+  try {
+    const userResult = await pool.query(
+      `SELECT id, username, city FROM users WHERE id = $1`,
+      [userId],
+    );
+
+    if (!userResult.rows[0]) {
+      return {
+        response: false,
+        user: null,
+        books: [],
+        error: "USER_NOT_FOUND",
+        errors: ["Nie ma takiego użytkownika"],
+      };
+    }
+
+    const booksResult = await pool.query(
+      `SELECT ${bookColumns}, users.username AS owner_username, users.city AS owner_city
+       FROM books
+       JOIN users ON users.id = books.owner_id
+       WHERE books.owner_id = $1 AND books.status = 'available'
+       ORDER BY books.title ASC`,
+      [userId],
+    );
+
+    return {
+      response: true,
+      user: userResult.rows[0],
+      books: booksResult.rows,
+      error: null,
+      errors: [],
+    };
+  } catch (error) {
+    return {
+      response: false,
+      user: null,
+      books: [],
       error: "DB_ERROR",
       errors: [`Database query failed: ${error.message}`],
     };
