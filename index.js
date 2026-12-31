@@ -33,6 +33,7 @@ import {
   addRequest_DB,
   changeRequestStatus_DB,
   countActiveRequests_DB,
+  countIncomingPending_DB,
 } from "./src/requests/requestsActionsDB.js";
 
 //max tyle aktywnych prosb (pending + accepted) na jednego usera
@@ -722,6 +723,17 @@ app.post("/api/requests", requireAuth, async (req, res) => {
 //PRZYCHODZĄCE - prosby o moje ksiazki
 app.get("/api/requests/incoming", requireAuth, async (req, res) => {
   const result = await getIncomingRequests_DB(req.session.loggedUserId);
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
+  res.status(200).json(result);
+});
+
+//LICZNIK - ile prosb o moje ksiazki czeka na odpowiedz (menu boczne)
+app.get("/api/requests/incoming/count", requireAuth, async (req, res) => {
+  const result = await countIncomingPending_DB(req.session.loggedUserId);
 
   if (result.error === "DB_ERROR") {
     return res.status(500).json(result);

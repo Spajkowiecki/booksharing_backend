@@ -101,6 +101,28 @@ export async function getOutgoingRequests_DB(requesterId) {
   }
 }
 
+//ILE NOWYCH prosb czeka na MOJA odpowiedz - licznik w menu przy "Moje udostepnienia"
+export async function countIncomingPending_DB(ownerId) {
+  try {
+    const result = await pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM book_requests
+       JOIN books ON books.id = book_requests.book_id
+       WHERE books.owner_id = $1 AND book_requests.status = 'pending'`,
+      [ownerId],
+    );
+
+    return { response: true, count: result.rows[0].count, error: null, errors: [] };
+  } catch (error) {
+    return {
+      response: false,
+      count: 0,
+      error: "DB_ERROR",
+      errors: [`Database query failed: ${error.message}`],
+    };
+  }
+}
+
 //ILE AKTYWNYCH prosb ma user (pending + accepted) - limit 3 na osobe
 //rejected / cancelled / completed / returned sie NIE licza
 export async function countActiveRequests_DB(requesterId) {
