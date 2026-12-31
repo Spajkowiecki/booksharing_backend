@@ -52,37 +52,82 @@ import {
 import express from "express";
 import cors from "cors";
 import session from "express-session";
+import { createServer } from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import connectPgSimple from "connect-pg-simple";
+import { pool } from "./src/database/database.js";
+import { Server } from "socket.io";
 import { requireAuth } from "./src/middleware/requireAuth.js";
+import { setupChat, isParticipant } from "./src/chat/chatSocket.js";
+import { getMessages_DB } from "./src/chat/messagesActionsDB.js";
 
 const app = express();
+
+//NA RENDERZE NODE_ENV=production, lokalnie nie ma tej zmiennej
+const isProduction = process.env.NODE_ENV === "production";
+
+//skad moze przychodzic front - lokalnie vite (5173), na produkcji ten sam adres co backend
+const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+
+//Render stoi za proxy (HTTPS konczy sie na nim) - bez tego cookie "secure" by nie dzialalo
+app.set("trust proxy", 1);
+
+//SERWER HTTP robie sam (a nie app.listen), bo Socket.IO musi sie podpiac pod ten sam serwer
+const server = createServer(app);
 
 app.use(express.json());
 app.use(
   cors({
-    origin: "http://localhost:5173",
+    origin: frontendUrl,
     credentials: true,
   }),
 );
-const port = 3000;
+//Render sam podaje port w zmiennej PORT, lokalnie 3000
+const port = process.env.PORT || 3000;
 
-// SESSION config - cookie tylko po http na localhost, dlatego secure: false
-app.use(
-  session({
-    secret: process.env.SESSION_SECRET,
-    resave: false,
-    saveUninitialized: false,
-    cookie: {
-      httpOnly: true,
-      secure: false,
-      sameSite: "lax",
-      maxAge: 1000 * 60 * 60 * 24, // 1 dzien
-    },
+// SESSION config
+//SESJE W BAZIE (tabela "session"), a nie w pamieci serwera -> restart / uspienie Rendera nie wylogowuje
+//secure: true tylko na produkcji (HTTPS), lokalnie jest zwykle http
+//w zmiennej, bo uzywam jej 2 razy: w express i w socket.io
+const PgSessionStore = connectPgSimple(session);
+
+const sessionMiddleware = session({
+  store: new PgSessionStore({
+    pool: pool,
+    tableName: "session",
+    createTableIfMissing: true, //tabela sama sie zrobi przy pierwszym starcie
   }),
-);
+  secret: process.env.SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: "lax",
+    maxAge: 1000 * 60 * 60 * 24, // 1 dzien
+  },
+});
 
-app.get("/", (req, res) => {
-  console.log("BOOKSHARING BACKEND IS LIVE");
-  res.send("BOOKSHARING BACKEND IS LIVE");
+app.use(sessionMiddleware);
+
+// ==========================================
+// SOCKET.IO (czat + powiadomienia na zywo)
+// ==========================================
+const io = new Server(server, {
+  cors: {
+    origin: frontendUrl,
+    credentials: true,
+  },
+});
+
+//TA SAMA sesja co w express -> w sockecie mam socket.request.session.loggedUserId
+io.engine.use(sessionMiddleware);
+setupChat(io);
+
+//SPRAWDZENIE czy backend zyje (np. dla Rendera) - "/" jest teraz dla frontu
+app.get("/api/health", (req, res) => {
+  res.json({ response: true, message: "BOOKSHARING BACKEND IS LIVE" });
 });
 
 //pomocnicza - jak id z adresu to nie liczba to od razu 400
@@ -717,6 +762,9 @@ app.post("/api/requests", requireAuth, async (req, res) => {
     return res.status(500).json(result);
   }
 
+  //NA ZYWO: wlasciciel dostaje info, ze ma nowa prosbe (licznik w menu sie odswiezy)
+  io.to(`user_${book.owner_id}`).emit("requests_changed");
+
   res.status(201).json(result);
 });
 
@@ -796,6 +844,51 @@ app.put("/api/requests/:id/status", requireAuth, async (req, res) => {
     return res.status(500).json(result);
   }
 
+  //NA ZYWO: obie strony od razu widza nowy status
+  io.to(`user_${found.request.owner_id}`).emit("requests_changed");
+  io.to(`user_${found.request.requester_id}`).emit("requests_changed");
+
+  res.status(200).json(result);
+});
+
+//HISTORIA CZATU prosby - tylko wlasciciel i proszacy
+//nowe wiadomosci przychodza juz przez socket ("new_message")
+app.get("/api/requests/:id/messages", requireAuth, async (req, res) => {
+  const requestId = Number(req.params.id);
+
+  if (Number.isNaN(requestId)) {
+    return res.status(400).json({
+      response: false,
+      messages: [],
+      error: "VALIDATION_ERROR",
+      errors: ["Nieprawidłowe id prośby"],
+    });
+  }
+
+  const found = await getRequestById_DB(requestId);
+
+  if (found.error === "REQUEST_NOT_FOUND") {
+    return res.status(404).json(found);
+  }
+  if (found.error === "DB_ERROR") {
+    return res.status(500).json(found);
+  }
+
+  if (!isParticipant(found.request, req.session.loggedUserId)) {
+    return res.status(403).json({
+      response: false,
+      messages: [],
+      error: "FORBIDDEN",
+      errors: ["Nie masz dostępu do tej rozmowy"],
+    });
+  }
+
+  const result = await getMessages_DB(requestId);
+
+  if (result.error === "DB_ERROR") {
+    return res.status(500).json(result);
+  }
+
   res.status(200).json(result);
 });
 
@@ -805,12 +898,31 @@ app.put("/api/requests/:id/status", requireAuth, async (req, res) => {
 
 app.use(express.static("public"));
 
+// ==========================================
+// FRONT (React) - tylko jak jest zbudowany (na Renderze przez "npm run build")
+// ==========================================
+//lokalnie tego folderu nie ma i front dalej dziala z vite na 5173
+const frontendDist = path.join(process.cwd(), "client", "booksharing", "dist");
+
+if (fs.existsSync(frontendDist)) {
+  app.use(express.static(frontendDist));
+
+  //React Router: kazdy adres ktory NIE jest API (np. /books/5, /mySharings) -> index.html,
+  //a dalej React sam wybiera strone
+  app.get(/^\/(?!api|socket\.io).*/, (req, res) => {
+    res.sendFile(path.join(frontendDist, "index.html"));
+  });
+
+  console.log("[FRONT] serwuje zbudowany front z:", frontendDist);
+}
+
 app.locals = {
   title: "BookSharing Backend",
   email: "kontakt@patrykkarolczak.pl",
 };
 
 // listen na samym koncu, jak juz wszystkie endpointy sa zarejestrowane
-app.listen(port, () => {
+//UWAGA: server.listen, a nie app.listen - inaczej socket.io nie dziala
+server.listen(port, () => {
   console.log(`Booksharing App listening on: ${port}`);
 });

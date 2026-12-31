@@ -72,6 +72,7 @@ function simplifyVolume(volume, isbn) {
     coverUrl: getCoverFromVolume(info),
     isbn: foundIsbn,
     publishedDate: info.publishedDate || null,
+    language: info.language || null, //"pl", "en"... - do sortowania (polskie na poczatek)
   };
 }
 
@@ -257,11 +258,48 @@ export async function getGoogleBookByIsbn(isbn) {
   }
 }
 
+//NAJNOWSZE NA GORZE - google daje date jako "2023", "2023-05" albo "2023-05-10"
+//porownanie tekstow dziala, bo rok jest zawsze na poczatku; brak daty = na koniec
+function sortNewestFirst(books) {
+  return [...books].sort((a, b) => {
+    const dateA = a.publishedDate || "";
+    const dateB = b.publishedDate || "";
+    return dateB.localeCompare(dateA);
+  });
+}
+
+//pobranie jednej strony wynikow z google (20 sztuk) - uzywane 2 razy w searchGoogleBooks
+async function fetchGooglePage(query, startIndex, extraParams) {
+  const apiKey = process.env.GOOGLE_BOOKS_API_KEY;
+  const url =
+    `${GOOGLE_URL}?q=${encodeURIComponent(query)}` +
+    `&startIndex=${startIndex}&maxResults=20&printType=books${extraParams}&key=${apiKey}`;
+
+  const googleResponse = await fetch(url);
+
+  if (!googleResponse.ok) {
+    console.log("GOOGLE SEARCH status:", googleResponse.status);
+    return null;
+  }
+
+  const googleData = await googleResponse.json();
+  const items = googleData.items || [];
+
+  const books = [];
+  for (let i = 0; i < items.length; i++) {
+    const book = simplifyVolume(items[i], null);
+    delete book.firstAuthor;
+    books.push(book);
+  }
+
+  return { books: books, isFull: items.length === 20 };
+}
+
 //CAŁY KSIĘGOZBIÓR - lista ksiazek z google do katalogu
 //text = co user wpisal, field = all / title / author / isbn
 //startIndex = od ktorego wyniku (0, 20, 40...) - do "Zaladuj wiecej"
-//UWAGA: przy liscie NIE szukam zapasowych okladek, bo to bylo by 20 x 4 zapytania na strone,
-//ksiazki bez okladki dostana szara okladke na froncie
+//KOLEJNOSC: najpierw POLSKIE (najnowsze na gorze), potem ZAGRANICZNE (tez najnowsze na gorze)
+//UWAGA: przy liscie NIE szukam zapasowych okladek, bo to bylo by 20 x 4 zapytania na strone
 export async function searchGoogleBooks(text, field, startIndex) {
   const data = {
     response: false,
@@ -298,60 +336,89 @@ export async function searchGoogleBooks(text, field, startIndex) {
     return data;
   }
 
-  const apiKey = process.env.GOOGLE_BOOKS_API_KEY;
-
-  let query = "";
-  let extraParams = "";
-
-  if (text === "") {
-    //nic nie wpisane = ksiazki "na czasie": najnowsze polskie powiesci
-    //(google nie ma listy bestsellerow, to najblizsze co sie da)
-    query = "subject:fiction";
-    extraParams = "&orderBy=newest&langRestrict=pl";
-  } else if (field === "title") {
-    query = `intitle:${text}`;
-  } else if (field === "author") {
-    query = `inauthor:${text}`;
-  } else {
-    query = text;
-  }
-
-  const url =
-    `${GOOGLE_URL}?q=${encodeURIComponent(query)}` +
-    `&startIndex=${startIndex}&maxResults=20&printType=books${extraParams}&key=${apiKey}`;
-
   try {
-    const googleResponse = await fetch(url);
+    //NIC NIE WPISANE = ksiazki "na czasie": najnowsze polskie powiesci
+    //UWAGA: langRestrict=pl w google to tylko SUGESTIA (przy orderBy=newest leca tez angielskie),
+    //dlatego szukam po POLSKIM slowie "powieść" i jezyk sprawdzam SAM (book.language)
+    if (text === "") {
+      const page = await fetchGooglePage(
+        "powieść",
+        startIndex,
+        "&orderBy=newest&langRestrict=pl",
+      );
 
-    if (!googleResponse.ok) {
-      console.log("GOOGLE SEARCH status:", googleResponse.status);
+      if (page === null) {
+        data.error = "GOOGLE_API_ERROR";
+        data.errors.push("Nie udało się połączyć z Google Books");
+        return data;
+      }
+
+      //zapowiedzi z przyszlych lat (np. "2028") wywalam - tego jeszcze nie ma w ksiegarniach
+      const currentYear = String(new Date().getFullYear());
+      const polishOnly = page.books.filter(
+        (b) =>
+          b.language === "pl" &&
+          (b.publishedDate || "").slice(0, 4) <= currentYear,
+      );
+      console.log(
+        `[CATALOGUE] start: z google ${page.books.length}, polskich ${polishOnly.length}`,
+      );
+
+      data.books = sortNewestFirst(polishOnly);
+      data.hasMore = page.isFull;
+      data.response = true;
+      return data;
+    }
+
+    let query = text;
+    if (field === "title") {
+      query = `intitle:${text}`;
+    } else if (field === "author") {
+      query = `inauthor:${text}`;
+    }
+
+    //2 ZAPYTANIA NARAZ: jedno z sugestia "polskie", drugie bez ograniczen
+    //(dzieki temu polskich wynikow jest wiecej, a zagraniczne tez sa)
+    const [polishPage, allPage] = await Promise.all([
+      fetchGooglePage(query, startIndex, "&langRestrict=pl"),
+      fetchGooglePage(query, startIndex, ""),
+    ]);
+
+    if (polishPage === null || allPage === null) {
       data.error = "GOOGLE_API_ERROR";
       data.errors.push("Nie udało się połączyć z Google Books");
       return data;
     }
 
-    const googleData = await googleResponse.json();
-    const items = googleData.items || [];
-
-    for (let i = 0; i < items.length; i++) {
-      const book = simplifyVolume(items[i], null);
-      delete book.firstAuthor;
-      data.books.push(book);
+    //lacze obie listy bez duplikatow (ta sama ksiazka moze przyjsc w obu)
+    const allBooks = [];
+    const seenIds = [];
+    const both = [...polishPage.books, ...allPage.books];
+    for (let i = 0; i < both.length; i++) {
+      if (!seenIds.includes(both[i].googleBooksId)) {
+        seenIds.push(both[i].googleBooksId);
+        allBooks.push(both[i]);
+      }
     }
 
-    //DOKLADNY TYTUL NA POCZATEK - google sortuje po swojej "trafnosci",
-    //wiec jak ktos wpisze "Lalka" to "Lalka" ma byc pierwsza, a nie "Lalka i ja"
-    if (text !== "" && (field === "title" || field === "all")) {
-      const searched = text.trim().toLowerCase();
-      const exact = data.books.filter(
-        (b) => b.title.toLowerCase() === searched,
-      );
-      const rest = data.books.filter((b) => b.title.toLowerCase() !== searched);
-      data.books = [...exact, ...rest];
-    }
+    //SAM dziele na polskie i zagraniczne (nie ufam langRestrict)
+    const polish = allBooks.filter((b) => b.language === "pl");
+    const foreign = allBooks.filter((b) => b.language !== "pl");
 
-    //totalItems z google jest niedokladne, wiec: przyszlo pelne 20 = pewnie jest wiecej
-    data.hasMore = items.length === 20;
+    //polskie: najpierw te z DOKLADNIE takim tytulem jak wpisany, potem reszta od najnowszych
+    const searched = text.trim().toLowerCase();
+    const polishSorted = sortNewestFirst(polish);
+    const polishExact = polishSorted.filter(
+      (b) => b.title.toLowerCase() === searched,
+    );
+    const polishRest = polishSorted.filter(
+      (b) => b.title.toLowerCase() !== searched,
+    );
+
+    data.books = [...polishExact, ...polishRest, ...sortNewestFirst(foreign)];
+
+    //jest wiecej, jak ktorakolwiek lista przyszla pelna (20)
+    data.hasMore = polishPage.isFull || allPage.isFull;
     data.response = true;
     return data;
   } catch (err) {
