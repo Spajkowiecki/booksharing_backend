@@ -17,7 +17,7 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
-    "build": "rm -rf client && git clone --depth 1 https://github.com/Spajkowiecki/booksharing_react.git client && cd client/booksharing && npm install && npm run build"
+    "build": "rm -rf client && git clone --depth 1 https://github.com/Spajkowiecki/booksharing_react.git client && cd client/booksharing && npm install --include=dev && npm run build"
   },
   "dependencies": {
     "argon2": "^0.45.2",
