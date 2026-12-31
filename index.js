@@ -319,6 +319,11 @@ app.get("/api/books/google", async (req, res) => {
   for (let i = 0; i < result.books.length; i++) {
     const isbn = result.books[i].isbn;
     result.books[i].availableCount = countResult.counts[isbn] || 0;
+
+    //google nie ma okladki, a my mamy (np. z Open Library przy dodawaniu) -> biore nasza
+    if (!result.books[i].coverUrl && countResult.covers[isbn]) {
+      result.books[i].coverUrl = countResult.covers[isbn];
+    }
   }
 
   res.status(200).json(result);

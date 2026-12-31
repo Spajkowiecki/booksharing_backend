@@ -260,13 +260,8 @@ export async function getGoogleBookByIsbn(isbn) {
 //CAŁY KSIĘGOZBIÓR - lista ksiazek z google do katalogu
 //text = co user wpisal, field = all / title / author / isbn
 //startIndex = od ktorego wyniku (0, 20, 40...) - do "Zaladuj wiecej"
-//UWAGA: tu NIE szukam zapasowych okladek, bo to bylo by 20 x 4 zapytania na strone,
-//ksiazki bez okladki dostana kolorowa okladke na froncie
-//CAŁY KSIĘGOZBIÓR - lista ksiazek z google do katalogu
-//text = co user wpisal, field = all / title / author / isbn
-//startIndex = od ktorego wyniku (0, 20, 40...) - do "Zaladuj wiecej"
-//UWAGA: tu NIE szukam zapasowych okladek, bo to bylo by 20 x 4 zapytania na strone,
-//ksiazki bez okladki dostana kolorowa okladke na froncie
+//UWAGA: przy liscie NIE szukam zapasowych okladek, bo to bylo by 20 x 4 zapytania na strone,
+//ksiazki bez okladki dostana szara okladke na froncie
 export async function searchGoogleBooks(text, field, startIndex) {
   const data = {
     response: false,
@@ -275,6 +270,33 @@ export async function searchGoogleBooks(text, field, startIndex) {
     error: null,
     errors: [],
   };
+
+  //SZUKANIE PO ISBN - uzywam TEJ SAMEJ funkcji co przy dodawaniu ksiazki
+  //(dokladne dopasowanie numeru + zapasowe okladki, bo to tylko 1 ksiazka)
+  //dziala tez jak ktos wpisze ISBN w "Wszystko"
+  const cleanedIsbn = text.replace(/[\s-]/g, "").toUpperCase();
+  const looksLikeIsbn = /^(\d{9}[\dX]|\d{13})$/.test(cleanedIsbn);
+
+  if (field === "isbn" || (field === "all" && looksLikeIsbn)) {
+    //ISBN mozna dostac tylko raz, wiec "Zaladuj wiecej" nie ma sensu
+    if (startIndex > 0) {
+      data.response = true;
+      return data;
+    }
+
+    const isbnResult = await getGoogleBookByIsbn(cleanedIsbn);
+
+    if (isbnResult.error === "GOOGLE_API_ERROR") {
+      return isbnResult;
+    }
+
+    //nie znaleziono = pusta lista, a nie blad (to normalny wynik wyszukiwania)
+    if (isbnResult.response === true) {
+      data.books.push(isbnResult.book);
+    }
+    data.response = true;
+    return data;
+  }
 
   const apiKey = process.env.GOOGLE_BOOKS_API_KEY;
 
@@ -290,8 +312,6 @@ export async function searchGoogleBooks(text, field, startIndex) {
     query = `intitle:${text}`;
   } else if (field === "author") {
     query = `inauthor:${text}`;
-  } else if (field === "isbn") {
-    query = `isbn:${text.replace(/[\s-]/g, "")}`;
   } else {
     query = text;
   }

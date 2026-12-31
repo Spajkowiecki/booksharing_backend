@@ -101,19 +101,20 @@ export async function getBookById_DB(id) {
   }
 }
 
-//ILE egzemplarzy kazdego ISBN jest dostepnych w BookFlow
+//ILE egzemplarzy kazdego ISBN jest dostepnych w BookFlow (+ okladka z naszej bazy)
 //potrzebne do plakietki "Dostepna w BookFlow" przy wynikach z google
-//zwraca np. counts = { "9788363625214": 2, "9788372434876": 1 }
+//zwraca np. counts = { "9788363625214": 2 }, covers = { "9788363625214": "https://..." }
 export async function countAvailableByIsbn_DB(isbns) {
   //pusta lista = nie ma o co pytac bazy
   if (isbns.length === 0) {
-    return { response: true, counts: {}, error: null, errors: [] };
+    return { response: true, counts: {}, covers: {}, error: null, errors: [] };
   }
 
   try {
     //ANY($1) = "isbn jest na tej liscie", $1 to cala tablica
+    //MAX(cover_url) = jakakolwiek okladka z naszej bazy (NULL-e sa pomijane)
     const result = await pool.query(
-      `SELECT isbn, COUNT(*)::int AS count
+      `SELECT isbn, COUNT(*)::int AS count, MAX(cover_url) AS cover_url
        FROM books
        WHERE status = 'available' AND isbn = ANY($1)
        GROUP BY isbn`,
@@ -121,15 +122,27 @@ export async function countAvailableByIsbn_DB(isbns) {
     );
 
     const counts = {};
+    const covers = {};
     for (let i = 0; i < result.rows.length; i++) {
-      counts[result.rows[i].isbn] = result.rows[i].count;
+      const row = result.rows[i];
+      counts[row.isbn] = row.count;
+      if (row.cover_url) {
+        covers[row.isbn] = row.cover_url;
+      }
     }
 
-    return { response: true, counts: counts, error: null, errors: [] };
+    return {
+      response: true,
+      counts: counts,
+      covers: covers,
+      error: null,
+      errors: [],
+    };
   } catch (error) {
     return {
       response: false,
       counts: {},
+      covers: {},
       error: "DB_ERROR",
       errors: [`Database query failed: ${error.message}`],
     };
